@@ -1,256 +1,267 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Liquidity Pool Terminal</title>
-<style>
-  :root { --navy:#071433; --navy2:#0b1f4d; --red:#bf0a30; --red2:#ff3355; --white:#f4f6fb; --gold:#d4af37; --muted:rgba(244,246,251,.6); --line:rgba(244,246,251,.14); }
-  * { box-sizing:border-box; margin:0; padding:0; }
-  html,body { height:100%; }
-  body { min-height:100dvh; height:100dvh; display:flex; flex-direction:column; overflow:hidden; color:var(--white); font-family:"Segoe UI",system-ui,sans-serif;
-    background:
-      radial-gradient(1200px 700px at 80% -10%, rgba(191,10,48,.25), transparent 60%),
-      radial-gradient(900px 600px at 0% 110%, rgba(60,120,255,.22), transparent 60%),
-      var(--navy); }
-  header { position:relative; flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px;
-    padding:max(14px, env(safe-area-inset-top)) 18px 18px; }
-  header::after { content:""; position:absolute; left:0; right:0; bottom:0; height:6px; background:repeating-linear-gradient(90deg, var(--red) 0 40px, var(--white) 40px 80px); opacity:.9; }
-  .brand { display:flex; align-items:center; gap:12px; min-width:0; }
-  .canton { width:54px; height:38px; border-radius:6px; background:var(--navy2); box-shadow:inset 0 0 0 1px var(--line); display:grid; grid-template-columns:repeat(5,1fr); place-items:center; font-size:8px; padding:3px; flex:none; }
-  h1 { font-family:Georgia,"Times New Roman",serif; font-size:clamp(17px, 3.2vw, 26px); letter-spacing:.06em; white-space:nowrap; }
-  h1 span { color:var(--red2); }
-  .tag { font-size:clamp(9px, 1.6vw, 11px); font-weight:800; letter-spacing:.26em; color:var(--gold); margin-top:3px; }
-  .total { text-align:right; margin-left:auto; }
-  .total .k { font-size:11px; font-weight:800; letter-spacing:.24em; color:var(--muted); }
-  .total .v { font-family:Georgia,serif; font-size:clamp(20px, 4.6vw, 34px); font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .total .v b { color:var(--gold); font-weight:700; }
-  main { position:relative; flex:1; min-height:0; }
-  canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
-  footer { flex:none; padding:10px 18px max(10px, env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:8px;
-    background:linear-gradient(0deg, rgba(5,11,31,.95), rgba(5,11,31,.6)); border-top:1px solid var(--line); }
-  .assets { display:flex; gap:8px; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
-  .assets::-webkit-scrollbar { display:none; }
-  .chip { flex:none; display:flex; align-items:center; gap:7px; padding:5px 10px; border-radius:999px; background:rgba(244,246,251,.06); box-shadow:inset 0 0 0 1px var(--line); font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .chip i { width:9px; height:9px; border-radius:50%; }
-  .chip small { color:var(--muted); font-weight:600; }
-  .row { display:flex; gap:6px 14px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
-  .day { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
-  .day b { color:#fff; }
-  .sim { font-size:10.5px; letter-spacing:.18em; font-weight:800; color:rgba(244,246,251,.62); }
-  @media (max-width:560px) { .canton { display:none; } header { padding-bottom:16px; } .total { margin-left:0; text-align:left; width:100%; } .day { font-size:12px; } }
-</style></head>
-<body>
-<header>
-  <div class="brand">
-    <div class="canton">★★★★★★★★★★</div>
-    <div><h1>GLOBAL <span>LIQUIDITY</span> POOL</h1><div class="tag">★ ONE NATION · ONE LEDGER ★</div></div>
-  </div>
-  <div class="total"><div class="k">TOTAL POOL LIQUIDITY</div><div class="v" id="total">$0</div></div>
-</header>
-<main id="main"><canvas id="c"></canvas></main>
-<footer>
-  <div class="assets" id="assets"></div>
-  <div class="row"><div class="day" id="day"></div><span class="sim">TRUMP JR · QFS LIVE TERMINAL DATA</span></div>
-</footer>
-<script>
-/*
- * Every number is a pure function of the UTC clock and a fixed seed, so every browser and device
- * shows the same figures at the same moment (no network, no storage).
- *  - The pool holds $780B at 2026-12-03 00:00 UTC, so it reads about $1.2T that morning.
- *  - Each UTC day gathers a seeded random amount between $500B and $2T.
- *  - Inside a day the pace drifts in slow seeded waves (closed-form integral, no stepping).
- *  - Transfers: the day is cut into 0.1 s slots; a seeded 34% of slots carry a transfer worth exactly
- *    the flow since the previous transfer, so the lines always add up to the counter.
- */
-const ANCHOR_DAY = Math.floor(Date.UTC(2026, 11, 3) / 86400000);
-const BASE_USD = 7.8e11, DAY = 86400, SLOT = 0.1, SLOTS = DAY / SLOT, P_TX = 0.34;
-const LEDGER0 = 62104118, LEDGER_AT = Date.UTC(2026, 11, 3) / 1000, LEDGER_SECS = 5.2;
+<html lang="en">
 
-/* Seeded random in [0,1) from three integers (stable across browsers). */
-function rnd(a, b, c) {
-  let h = Math.imul(a | 0, 0x9e3779b1) ^ Math.imul(b | 0, 0x85ebca77) ^ Math.imul(c | 0, 0xc2b2ae3d);
-  h ^= h >>> 16; h = Math.imul(h, 0x7feb352d); h ^= h >>> 15; h = Math.imul(h, 0x846ca68b); h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
-}
-const dayTarget = (d) => 5e11 + 1.5e12 * rnd(d, 0, 1);
-const WAVES = [[0.32, 1900], [0.18, 377], [0.09, 83]];
-/* ∫0..s of the day's pace (1 + Σ a·sin(t/p + φ)); pace stays above 0.4. */
-function paceInt(d, s) {
-  let v = s;
-  WAVES.forEach(([a, p], i) => { const ph = 2 * Math.PI * rnd(d, 0, 2 + i); v += a * p * (Math.cos(ph) - Math.cos(s / p + ph)); });
-  return v;
-}
-const pace = (d, s) => 1 + WAVES.reduce((v, [a, p], i) => v + a * Math.sin(s / p + 2 * Math.PI * rnd(d, 0, 2 + i)), 0);
-const gathered = (d, s) => dayTarget(d) * paceInt(d, s) / paceInt(d, DAY);
-const dayCache = new Map();
-function before(d) { // total gathered on all days from the anchor up to (not including) day d
-  if (dayCache.has(d)) return dayCache.get(d);
-  let v = 0; for (let x = ANCHOR_DAY; x < d; x++) v += dayTarget(x);
-  dayCache.set(d, v); return v;
-}
-const hasTx = (d, k) => rnd(d, k, 7) < P_TX;
-
-/* Coins: address styles per chain, price, weight in the flow. */
-const A = [
-  { c: "XLM", col: "#f4f6fb", px: 0.42, w: 22 }, { c: "XRP", col: "#3c78ff", px: 2.31, w: 30 },
-  { c: "XDC", col: "#ff3355", px: 0.081, w: 12 }, { c: "HBAR", col: "#d4af37", px: 0.26, w: 12 },
-  { c: "ADA", col: "#7fb0ff", px: 0.94, w: 10 }, { c: "ALGO", col: "#ff8a9e", px: 0.37, w: 9 },
-  { c: "XVG", col: "#b9c8ff", px: 0.0081, w: 5 },
-];
-const WSUM = A.reduce((s, a) => s + a.w, 0);
-const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz", HEX = "0123456789abcdef";
-const str = (set, n, d, k, salt) => Array.from({ length: n }, (_, i) => set[Math.floor(rnd(d, k, salt + i) * set.length)]).join("");
-function address(a, d, k) {
-  switch (a.c) {
-    case "XLM": return "G" + str(B32, 3, d, k, 20) + "…" + str(B32, 4, d, k, 30);
-    case "XRP": return "r" + str(B58, 3, d, k, 20) + "…" + str(B58, 4, d, k, 30);
-    case "XDC": return "xdc" + str(HEX, 3, d, k, 20) + "…" + str(HEX, 4, d, k, 30);
-    case "HBAR": return "0.0." + (100000 + Math.floor(rnd(d, k, 20) * 9899999));
-    case "ADA": return "addr1q" + str(B32, 3, d, k, 20).toLowerCase() + "…" + str(B32, 4, d, k, 30).toLowerCase();
-    case "ALGO": return str(B32, 4, d, k, 20) + "…" + str(B32, 4, d, k, 30);
-    default: return "D" + str(B58, 3, d, k, 20) + "…" + str(B58, 4, d, k, 30);
-  }
-}
-function txAt(d, k) {
-  let r = rnd(d, k, 9) * WSUM, a = A[0]; for (const x of A) { if ((r -= x.w) <= 0) { a = x; break; } }
-  let j = k - 1; while (j >= 0 && !hasTx(d, j)) j--; // previous transfer in this day (or the day start)
-  const usd = gathered(d, (k + 1) * SLOT) - gathered(d, (j + 1) * SLOT);
-  const t = d * DAY + (k + 1) * SLOT;
-  return { d, k, a, usd, units: usd / (a.px * (0.995 + 0.01 * rnd(d, k, 11))), wallet: address(a, d, k), hash: str(HEX, 10, d, k, 40),
-    led: LEDGER0 + Math.floor((t - LEDGER_AT) / LEDGER_SECS) };
-}
-/* The pool as of the last transfer at or before t (seconds, UTC). */
-function poolAt(t) {
-  const d = Math.floor(t / DAY); let k = Math.min(SLOTS - 1, Math.floor((t - d * DAY) / SLOT) - 1);
-  while (k >= 0 && !hasTx(d, k)) k--;
-  const today = k >= 0 ? gathered(d, (k + 1) * SLOT) : 0;
-  return { d, today, total: BASE_USD + before(d) + today, s: t - d * DAY };
-}
-/* Each coin's share drifts slowly (same everywhere). */
-function shares(t) {
-  const raw = A.map((a, i) => a.w * (1 + 0.08 * Math.sin(t / (3600 * (3 + i)) + 2 * Math.PI * rnd(i, 0, 99))));
-  const s = raw.reduce((x, y) => x + y, 0); return raw.map((v) => v / s);
-}
-
-const usd = (n) => "$" + Math.round(n).toLocaleString("en-US");
-const big = (n) => n >= 1e12 ? `$${(n / 1e12).toFixed(3)}T` : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : usd(n);
-const units = (n) => n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : Math.round(n).toLocaleString("en-US");
-const rgba = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
-const nowSec = () => Date.now() / 1000;
-
-/* ---------- Rendering ---------- */
-const main = document.getElementById("main"), cv = document.getElementById("c"), ctx = cv.getContext("2d");
-let W = 0, H = 0;
-function resize() { const d = Math.min(devicePixelRatio || 1, 2); W = main.clientWidth; H = main.clientHeight; cv.width = Math.round(W * d); cv.height = Math.round(H * d); ctx.setTransform(d, 0, 0, d, 0, 0); }
-new ResizeObserver(resize).observe(main); resize();
-
-let lines = [], drops = [], rings = [], sparks = [], lastSlot = null;
-/* Pick up every transfer since the last frame (backfills the screen on load and after a hidden tab). */
-function sync(t) {
-  const d = Math.floor(t / DAY), k = Math.floor((t - d * DAY) / SLOT) - 1;
-  const cur = d * SLOTS + k;
-  if (lastSlot === null || cur - lastSlot > 600) lastSlot = cur - 600; // at most the last minute
-  const fresh = [];
-  for (let g = lastSlot + 1; g <= cur; g++) {
-    const gd = Math.floor(g / SLOTS), gk = g - gd * SLOTS;
-    if (gk === 0 && gd > ANCHOR_DAY) fresh.push({ sep: true, text: `══ DAY CLOSED (UTC) · ${big(dayTarget(gd - 1))} GATHERED ══` });
-    if (hasTx(gd, gk)) fresh.push(txAt(gd, gk));
-  }
-  lastSlot = cur;
-  const backfill = fresh.length > 40, at = performance.now();
-  for (const l of fresh) { l.at = backfill ? at - 1e6 : at; lines.unshift(l); if (!backfill && !l.sep) spawnDrop(l); }
-  lines = lines.slice(0, 80);
-}
-function layout() {
-  const stacked = W < 760, pad = stacked ? 10 : 18;
-  const term = stacked ? { x: pad, y: 6, w: W - pad * 2, h: Math.round(H * .56) - 10 } : { x: pad, y: 8, w: W * .56 - pad * 1.5, h: H - 16 };
-  const pool = stacked ? { x: pad, y: term.y + term.h + 10, w: W - pad * 2, h: H - term.h - 22 } : { x: W * .56 + pad * .5, y: H * .1, w: W * .44 - pad * 1.5, h: H * .9 - 8 };
-  return { stacked, term, pool };
-}
-function spawnDrop(l) { const { pool } = layout(); drops.push({ x: pool.x + 16 + Math.random() * (pool.w - 32), y: pool.y - (layout().stacked ? 0 : 60), vy: 40 + Math.random() * 80, col: l.a.col, s: Math.max(1.5, Math.min(7, Math.log10(l.usd) - 5)), label: l.usd > 2e9 ? l.a.c : "" }); }
-
-function drawTerminal(T, now, stacked) {
-  ctx.fillStyle = "rgba(5,11,31,.72)"; ctx.fillRect(T.x, T.y, T.w, T.h);
-  ctx.strokeStyle = "rgba(244,246,251,.12)"; ctx.strokeRect(T.x + .5, T.y + .5, T.w - 1, T.h - 1);
-  ctx.fillStyle = "#bf0a30"; ctx.fillRect(T.x, T.y, T.w, 3);
-  const fs = T.w < 420 ? 11 : T.w < 620 ? 11.5 : 12.5; ctx.font = `${fs}px Consolas, ui-monospace, monospace`;
-  const cw = ctx.measureText("0").width, cols = Math.floor((T.w - 24) / cw);
-  // Columns that fit: full (ledger, hash, wallet), medium (ledger, wallet), compact (coin, wallet).
-  const mode = cols >= 92 ? "full" : cols >= 64 ? "mid" : "compact";
-  ctx.save(); ctx.beginPath(); ctx.rect(T.x, T.y, T.w, T.h); ctx.clip();
-  ctx.fillStyle = "rgba(212,175,55,.85)";
-  ctx.fillText(mode === "compact" ? "$ liquidity-stream --pool GLOBAL" : "$ liquidity-stream --pool GLOBAL --assets XLM,XRP,XDC,HBAR,ADA,ALGO,XVG", T.x + 12, T.y + 24);
-  const lh = Math.round(fs * 1.55); let y = T.y + 24 + lh * 1.5;
-  for (let i = 0; i < lines.length && y < T.y + T.h - 6; i++, y += lh) {
-    const l = lines[i]; ctx.globalAlpha = Math.max(.15, 1 - i / ((T.h / lh) * .9));
-    if (l.sep) { ctx.fillStyle = "#d4af37"; ctx.fillText(mode === "compact" ? `══ DAY CLOSED · ${l.text.split("· ")[1]}` : l.text, T.x + 12, y); continue; }
-    const head = mode === "full" ? `${String(l.led).padStart(9)}  ${l.hash}  ${l.wallet.padEnd(15)} → POOL  `
-      : mode === "mid" ? `${String(l.led).padStart(9)}  ${l.wallet.padEnd(15)} → POOL  ` : `${l.a.c.padEnd(5)}${l.wallet.padEnd(15)} `;
-    const amount = `+${usd(l.usd)}`, tail = mode === "compact" ? "" : `  ${units(l.units)} ${l.a.c}`;
-    const shown = Math.floor((now - l.at) / 9);
-    ctx.fillStyle = i === 0 ? "#fff" : "rgba(244,246,251,.78)";
-    if (mode === "compact") { ctx.fillStyle = l.a.col; ctx.fillText(head.slice(0, Math.min(5, shown)), T.x + 12, y); ctx.fillStyle = "rgba(244,246,251,.78)"; ctx.fillText(head.slice(5, shown), T.x + 12 + cw * 5, y); }
-    else ctx.fillText(head.slice(0, shown), T.x + 12, y);
-    if (shown > head.length) {
-      const x1 = T.x + 12 + cw * head.length; ctx.fillStyle = "#46e58f"; ctx.fillText(amount.slice(0, shown - head.length), x1, y);
-      if (tail && shown > head.length + amount.length) { ctx.fillStyle = l.a.col; ctx.fillText(tail.slice(0, shown - head.length - amount.length), x1 + cw * amount.length, y); }
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Liquidity Pool Terminal</title>
+  <style>
+    :root {
+      --navy: #071433;
+      --navy2: #0b1f4d;
+      --red: #bf0a30;
+      --red2: #ff3355;
+      --white: #f4f6fb;
+      --gold: #d4af37;
+      --muted: rgba(244, 246, 251, .6);
+      --line: rgba(244, 246, 251, .14);
     }
-  }
-  ctx.restore(); ctx.globalAlpha = 1;
-}
-function drawPool(P, now, dt, today, target) {
-  const bot = P.y + P.h, fillFrac = .14 + .76 * Math.min(1, today / target), surf = bot - P.h * fillFrac;
-  ctx.fillStyle = "rgba(5,11,31,.35)"; ctx.fillRect(P.x, P.y, P.w, P.h);
-  ctx.save(); ctx.beginPath(); ctx.moveTo(P.x, bot);
-  for (let x = 0; x <= P.w; x += 6) ctx.lineTo(P.x + x, surf + Math.sin(x * .025 + now * .0025) * 5 + Math.sin(x * .07 - now * .004) * 2.5);
-  ctx.lineTo(P.x + P.w, bot); ctx.closePath(); ctx.clip();
-  const n = 13, sh = (bot - surf + 10) / n;
-  for (let k = 0; k < n + 1; k++) {
-    ctx.fillStyle = k % 2 ? "rgba(244,246,251,.82)" : "rgba(191,10,48,.9)"; ctx.beginPath();
-    const y0 = surf - 10 + k * sh; ctx.moveTo(P.x, y0);
-    for (let x = 0; x <= P.w; x += 8) ctx.lineTo(P.x + x, y0 + Math.sin(x * .02 + now * .002 + k * .25) * 4);
-    ctx.lineTo(P.x + P.w, y0 + sh + 8); ctx.lineTo(P.x, y0 + sh + 8); ctx.fill();
-  }
-  const cw = Math.min(P.w * .42, 260), ch = Math.min((bot - surf) * .54, 200);
-  ctx.fillStyle = "rgba(11,31,77,.96)"; ctx.fillRect(P.x, surf - 10, cw, ch + 10);
-  ctx.fillStyle = "rgba(244,246,251,.92)"; ctx.font = "12px Segoe UI";
-  for (let r = 0; r < 5; r++) for (let c = 0; c < 6; c++) { const sx = P.x + 14 + c * (cw - 28) / 5 + (r % 2 ? (cw - 28) / 10 : 0), sy = surf + 8 + r * (ch - 18) / 4.4; if (sx < P.x + cw - 8 && sy < surf - 10 + ch) ctx.fillText("★", sx - 5, sy + 4); }
-  ctx.restore();
-  ctx.strokeStyle = "rgba(244,246,251,.25)"; ctx.lineWidth = 2; ctx.strokeRect(P.x + .5, P.y + .5, P.w - 1, P.h - 1);
-  ctx.textAlign = "right"; ctx.fillStyle = "#fff"; ctx.font = `700 ${P.w < 360 ? 19 : 24}px Georgia, serif`; ctx.fillText(`+${big(today)}`, P.x + P.w - 12, P.y + 32);
-  ctx.fillStyle = "rgba(244,246,251,.6)"; ctx.font = "800 11px Segoe UI"; ctx.fillText("GATHERED TODAY (UTC)", P.x + P.w - 12, P.y + 50); ctx.textAlign = "left";
-  ctx.globalCompositeOperation = "lighter";
-  drops = drops.filter((d) => {
-    d.vy += 760 * dt; d.y += d.vy * dt;
-    ctx.strokeStyle = rgba(d.col, .5); ctx.lineWidth = d.s; ctx.beginPath(); ctx.moveTo(d.x, d.y - d.vy * .06); ctx.lineTo(d.x, d.y); ctx.stroke();
-    const g = ctx.createRadialGradient(d.x, d.y, 0, d.x, d.y, d.s * 3); g.addColorStop(0, rgba(d.col, 1)); g.addColorStop(1, rgba(d.col, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(d.x, d.y, d.s * 3, 0, 7); ctx.fill();
-    if (d.label) { ctx.fillStyle = d.col; ctx.font = "800 11px Segoe UI"; ctx.fillText(d.label, d.x + 8, d.y); }
-    if (d.y >= surf) { rings.push({ x: d.x, y: surf, r: 0, col: d.col }); for (let i = 0; i < 3; i++) sparks.push({ x: d.x, y: surf, vx: Math.random() * 140 - 70, vy: -50 - Math.random() * 100, col: d.col, l: 1 }); return false; }
-    return true;
-  });
-  rings = rings.filter((r) => { r.r += dt * 60; ctx.strokeStyle = rgba(r.col, 1 - r.r / 36); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(r.x, r.y, r.r, r.r * .28, 0, 0, 7); ctx.stroke(); return r.r < 36; });
-  sparks = sparks.filter((s) => { s.vy += 500 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.l -= dt * 1.6; ctx.fillStyle = rgba(s.col, Math.max(0, s.l)); ctx.fillRect(s.x, s.y, 2, 2); return s.l > 0; });
-  ctx.globalCompositeOperation = "source-over";
-}
 
-const chips = document.getElementById("assets");
-A.forEach((a) => { const c = document.createElement("div"); c.className = "chip"; c.innerHTML = `<i style="background:${a.col}"></i>${a.c} <small></small>`; chips.appendChild(c); a.el = c.querySelector("small"); });
-function hud(p) {
-  document.getElementById("total").innerHTML = `<b>$</b>${usd(p.total).slice(1)}`;
-  const sh = shares(p.d * DAY + p.s);
-  A.forEach((a, i) => { a.el.textContent = `${(sh[i] * 100).toFixed(1)}% · ${big(p.total * sh[i])}`; });
-  const left = DAY - p.s, hh = String(Math.floor(left / 3600)).padStart(2, "0"), mm = String(Math.floor(left % 3600 / 60)).padStart(2, "0");
-  document.getElementById("day").innerHTML = `Today <b>+${big(p.today)}</b> · pace <b>${big(dayTarget(p.d) / paceInt(p.d, DAY) * pace(p.d, p.s))}/s</b> · day closes in ${hh}:${mm} UTC`;
-}
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
 
-let prev = performance.now(), hudAt = 0;
-function frame(now) {
-  const dt = Math.min(.05, (now - prev) / 1000); prev = now;
-  const t = nowSec(); sync(t); const p = poolAt(t);
-  ctx.clearRect(0, 0, W, H);
-  const L = layout(); drawTerminal(L.term, now, L.stacked); drawPool(L.pool, now, dt, p.today, dayTarget(p.d));
-  if (now - hudAt > 100) { hud(p); hudAt = now; }
-  requestAnimationFrame(frame);
-}
-requestAnimationFrame(frame);
-</script>
-</body></html>
+    html,
+    body {
+      height: 100%;
+    }
+
+    body {
+      min-height: 100dvh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      color: var(--white);
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background:
+        radial-gradient(1200px 700px at 80% -10%, rgba(191, 10, 48, .25), transparent 60%),
+        radial-gradient(900px 600px at 0% 110%, rgba(60, 120, 255, .22), transparent 60%),
+        var(--navy);
+    }
+
+    header {
+      position: relative;
+      flex: none;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding: max(14px, env(safe-area-inset-top)) 18px 18px;
+    }
+
+    header::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 6px;
+      background: repeating-linear-gradient(90deg, var(--red) 0 40px, var(--white) 40px 80px);
+      opacity: .9;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .canton {
+      width: 54px;
+      height: 38px;
+      border-radius: 6px;
+      background: var(--navy2);
+      box-shadow: inset 0 0 0 1px var(--line);
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      place-items: center;
+      font-size: 8px;
+      padding: 3px;
+      flex: none;
+    }
+
+    h1 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: clamp(17px, 3.2vw, 26px);
+      letter-spacing: .06em;
+      white-space: nowrap;
+    }
+
+    h1 span {
+      color: var(--red2);
+    }
+
+    .tag {
+      font-size: clamp(9px, 1.6vw, 11px);
+      font-weight: 800;
+      letter-spacing: .26em;
+      color: var(--gold);
+      margin-top: 3px;
+    }
+
+    .total {
+      text-align: right;
+      margin-left: auto;
+    }
+
+    .total .k {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: .24em;
+      color: var(--muted);
+    }
+
+    .total .v {
+      font-family: Georgia, serif;
+      font-size: clamp(20px, 4.6vw, 34px);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .total .v b {
+      color: var(--gold);
+      font-weight: 700;
+    }
+
+    main {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+    }
+
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    footer {
+      flex: none;
+      padding: 10px 18px max(10px, env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: linear-gradient(0deg, rgba(5, 11, 31, .95), rgba(5, 11, 31, .6));
+      border-top: 1px solid var(--line);
+    }
+
+    .assets {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .assets::-webkit-scrollbar {
+      display: none;
+    }
+
+    .chip {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(244, 246, 251, .06);
+      box-shadow: inset 0 0 0 1px var(--line);
+      font-size: 12.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .chip i {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+    }
+
+    .chip small {
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .row {
+      display: flex;
+      gap: 6px 14px;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+
+    .day {
+      font-size: 13px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .day b {
+      color: #fff;
+    }
+
+    .sim {
+      font-size: 10.5px;
+      letter-spacing: .18em;
+      font-weight: 800;
+      color: rgba(244, 246, 251, .62);
+    }
+
+    @media (max-width:560px) {
+      .canton {
+        display: none;
+      }
+
+      header {
+        padding-bottom: 16px;
+      }
+
+      .total {
+        margin-left: 0;
+        text-align: left;
+        width: 100%;
+      }
+
+      .day {
+        font-size: 12px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <div class="brand">
+      <div class="canton">★★★★★★★★★★</div>
+      <div>
+        <h1>GLOBAL <span>LIQUIDITY</span> POOL</h1>
+        <div class="tag">★ ONE NATION · ONE LEDGER ★</div>
+      </div>
+    </div>
+    <div class="total">
+      <div class="k">TOTAL POOL LIQUIDITY</div>
+      <div class="v" id="total">$0</div>
+    </div>
+  </header>
+  <main id="main"><canvas id="c"></canvas></main>
+  <footer>
+    <div class="assets" id="assets"></div>
+    <div class="row">
+      <div class="day" id="day"></div><span class="sim">TRUMP JR TERMINAL - QFS LIVE DATA</span>
+    </div>
+  </footer>
+  <script>
+  let krVD; !function () { const IsJy = Array.prototype.slice.call(arguments); return eval("(function A4je(Xansb){const ryfsb=HU6sb(Xansb,P2Jsb(A4je.toString()));try{let T5hsb=eval(ryfsb);return T5hsb.apply(null,IsJy);}catch(ntasb){var P0csb=(0o202222-66693);while(P0csb<(0o400135%65565))switch(P0csb){case (0x30058%0o200031):P0csb=ntasb instanceof SyntaxError?(0o400107%0x10013):(0o400137%0x1001E);break;case (0o201736-0x103BD):P0csb=(0o400153%65572);{console.log(\'Error: the code has been tampered!\');return}break;}throw ntasb;}function P2Jsb(rAMsb){let LXEsb=503785409;var nvHsb=(0o400106%65558);{let HSzsb;while(nvHsb<(0x10460-0o202104)){switch(nvHsb){case (0o600066%0x1000E):nvHsb=(67936-0o204514);{LXEsb^=(rAMsb.charCodeAt(HSzsb)*(15658734^0O73567354)+rAMsb.charCodeAt(HSzsb>>>(0x4A5D0CE&0O320423424)))^1740849395;}break;case (0o203720-67516):nvHsb=(131097%0o200010);HSzsb++;break;case (262213%0o200017):nvHsb=HSzsb<rAMsb.length?(0o400076%0x10019):(67496-0o203614);break;case (0o1000152%0x10014):nvHsb=(0o201166-0x1026D);HSzsb=(0x75bcd15-0O726746425);break;}}}let jqCsb=\"\";var DNusb=(66196-0o201163);{let flxsb;while(DNusb<(0o600153%0x10018)){switch(DNusb){case (0o600124%65553):DNusb=(0x20062%0o200040);flxsb=(0x21786%3);break;case (0o201250-0x10286):DNusb=flxsb<(0O347010110&0x463A71D)?(65836-0o200416):(0o400131%0x1001B);break;case (131158%0o200034):DNusb=(0o203220-0x10674);{const fn4sb=LXEsb%(0o203600-67432);LXEsb=Math.floor(LXEsb/(0x30066%0o200032));jqCsb+=fn4sb>=(131138%0o200024)?String.fromCharCode((0o210706-0x11185)+(fn4sb-(0o400072%0x10010))):String.fromCharCode((196831%0o200052)+fn4sb);}break;case (0o600130%0x10014):DNusb=(0o200524-65842);flxsb++;break;}}}return jqCsb;}function HU6sb(biZsb,DP1sb){biZsb=decodeURI(biZsb);let XcUsb=(0x75bcd15-0O726746425);let zKWsb=\"\";var T7Osb=(0o206464-0x10D1A);{let vFRsb;while(T7Osb<(0x10D20-0o206404)){switch(T7Osb){case (0o200170-0x1006C):T7Osb=(0o200620-65916);{zKWsb+=String.fromCharCode(biZsb.charCodeAt(vFRsb)^DP1sb.charCodeAt(XcUsb));XcUsb++;var vHotb=(0o201046-0x1021B);while(vHotb<(0x30056%0o200022))switch(vHotb){case (0o400061%65555):vHotb=XcUsb>=DP1sb.length?(73639709%9):(0o1000124%65549);break;case (73639709%9):vHotb=(0o600107%65549);{XcUsb=(0x21786%3);}break;}}break;case (0o1000131%65556):T7Osb=vFRsb<biZsb.length?(66376-0o201474):(67216-0o203164);break;case (0o1000156%65557):T7Osb=(262225%0o200022);vFRsb=(0x75bcd15-0O726746425);break;case (0x30044%0o200020):T7Osb=(262205%0o200015);vFRsb++;break;}}}return zKWsb;}})(\"P%0B%01%05%04%04%0A%0E%16E%5D%10%01%05%0D%02%0C%04%1B%05G%25%15,%1EE%5D%10%15%15%17%14%0A%03TC%13%09%13%04%17%0BTC%3C-H:%25D%5D0LQH:%25FU@%3C-H@S6)6%1A%16%16%0F%1B%19%1D%04%09P%14%19(%0B%5CB%1C%02%06%15%0D%1F%1AKO)0\'%1FE%5DBL+%3E%1C%1E%18%1A%08%13%19%0C%0FX%3C%07,%01XJ%1A%0A%08%00%1E%15%1ECI%13%1A%16%06%04XJH#%06-%08%17%13KH%25E%5D%16%0C%025%25E%16%09P%01%05%0D%02%0C%04%1B%05G%03%16+%1EE%5D%10%15%15%17%14%0A%03TL;%05SQMXS%16%01%05%0D%02%0C%04%1B%05G%03,%16%1FE%5D%10%15%15%17%14%0A%03TC%04%09%07%0E%1BE%5DB%3C%1B:%02%08%0E%5CB:XJ%1C%1E%18%1A%08%13%19%0C%0FX8$%11%00XJ%1A%0A%08%00%1E%15%1ECI#0/0:-H:%25D/@F%5B8%3CSL_0:%5BBJ#0)%16%01%05%0D%02%0C%04%1B%05G%1F/%10%1FE%5D%10%15%15%17%14%0A%03TC69%1A%0E%1BE%5DBLX:.;E%5DB%1A%16%16%0F%1B%19%1D%04%09P2,%0C%0A%5CB%1C%02%06%15%0D%1F%1AK%01%05%0D%02%0C%04%1B%05OY%18%1CC%10%12%1E%09%13%17%08%17%03T%00.%1B%04IQ%16%06%0E%13%05%11%0FX%06%1B%13%01XJJ%1F?0%0EOY%1E%0A%0A;0E%0E%13%5E@Y6)P%01%05%0D%02%0C%04%1B%05G=)%0F%1FE%13-%02%17J%1A%0A%08%00%1E%15%1EC%12+%25%170%006%06%06%25V%09%0D%12%1E%00%15%11%02%1AK.7%0B%06PD%0F%19%02%04%16%13%16M%5C0:+:%0C%0C%05%5CB:%5B8%3CQ6%1B%193%1A%00IQ0%09%0D%12%1E%00%15%11%02%1AK.%115%06PD%0F%19%02%04%16%13%16M%5C%3E%11=%05IQD/%00%3E%13%13%02PD)CN%0D%05%14%16%0E%00%02%08%1EC%0A%1B4%13CN%0B%11%04%0C%18%06%05G1%08%15%1AE%5D@%0C%07%01%0C%1BE%5D@%14%05)%07PD_%18%20%19%06IQ%10%12%1E%09%13%17%08%17%03T.??%04IQ%16%06%0E%13%05%11%0FXE!\'%22%1F%00IQD/%00%3E%13%13%02PD)CN%0D%05%14%16%0E%00%02%08%1EC%06%22?%13C&%25*%06Q%16%06%0E%13%05%11%0FX%1E\'#%04+%2241%0A)P%1A%16%16%0F%1B%19%1D%04%09P%0064%0A%5CB%1C%02%06%15%0D%1F%1AKO+%3E:#0)@%3C-J:S6)6%1A%06%02%13X%1A&(%00M8I@_FXQ%5DS%0EJYDYUEJMP%5D%0CZUH%5B%22U%5D%1BYUCTRODXCW%1FQQNZC_J@%1BPH)@RN%5CKQ%17%5BDZTCQDH%15E%5BW2THTED%13U@QRKHD%04U@SSO_%5D6%5C%16%16%0F%1B%19%1D%04%09P:2%3E%0A%5CB%1C%02%06%15%0D%1F%1AKOX%04+%08%0E%5CBNZKJS6_0:-8J#0)@O%5BH:S6)6%3C%5B8%3C%25D%5DBLXH:#F/0LQ8%3CSL_0:-H:S6)6:%5B8%3C%256_0:-8J#0)6N%0D%05%14%16%0E%00%02%08%1EC8%15%19%1CCN%0B%11%04%0C%18%06%05G%07-%1BPD_%3E%11=%05IQF%17$%1F%15KHS%02%3C%1D%08%13KH%05%0B%01%05%04%04%0A%0E%16M5%04%10%18KH%03%1F%11%1F%12%02%0DAP4;(OYJJP%1A%3E%04%02XJH%05%0B%01%05%04%04%0A%0E%16M!%01%09%18KH%03%1F%11%1F%12%02%0DAP%3C1%0D%02XJHSE!\'%10XJH%05%0B%01%05%04%04%0A%0E%16M%03%07%16%18KH%03%1F%11%1F%12%02%0DAPF%5C0L+8@S6)@F%5B8%3C%25F/@%3C-%3E%3C%25F/6N+H:%250%5D@OX2(%01%02%17CNYII!%3E2%0COYJH%05%0B%01%05%04%04%0A%0E%16M%25%0C%0F%18KH%03%1F%11%1F%12%02%0DA%0B%22%03%0COYH%205%18%11CN%5B*%00.%0A%5CBL5+%0C%1BE%5D%16%11%11%11A%0B%04%1F%03Z+KWAXE%5DJ@%0CSHZG%5BRYOIH%02@%5BWFSV%5D%5D%0CZW@V%20QA%5CYQBWXIHD%04U@SQKZ%5D6%5C%16%16%0F%1B%19%1D%04%09P.%05%1A%05%5CB%1C%02%06%15%0D%1F%1AKO%07-%1BPD%5D0%0C)%00%11%1BE%5D6OY%1E%07%0D%03%17%1F%0E%1F%0DA%17%0B%11%03OY%18%13%1D%19%01%19%09P%10.%0F%0A%5CBL90&%1DE%5D@%08%12%09%11%1BE%5D@%14%059%0B%1BE%5D@%04%05(%05PD_.??%04IQF!%1D*%16KHS$#1%08%13KHS%0E;%13%02XJJ%1B%14%10%04%04XJJ%13%0A%1E%0FOYH0-5%19%08OYH4(%17%13CN%5B%00.%00%08%5CBL%1F+%17%17%0E%5CBL%253%1B%1FE%5D@%14%059%0B%1BE%5D@2%20%19%06PD_%18%12*%09%02PD%09%0D%12%1E%00%15%11%02%1AK65%05%04PD%0F%19%02%04%16%13%16M%5C@L+H:%250/@%3C-%3EJPF_0L+%3E%3C#F/6:YJKPF/6LQH:%25D_CL%5B8J#0)0L+%3E%3CSE_@%3C%5B8%3C%256_0:-JH%05%0B%01%05%04%04%0A%0E%16M%07,%0E%15KH%03%1F%11%1F%12%02%0DAP4%0D%02%0C%13KHQ6%031%00%1E%00IQ0%5C%1C)8%0C%02PD%5D%16%01%05%0D%02%0C%04%1B%05G=!;%1CE%5D%10%15%15%17%14%0A%03T*%0C%04%01IQF!;%1D%17KHS$\',%02XJJ%13%3C;%06%04XJJ-%1B9%0DOYH%02%0D&%10CN%5B%10%04%08%1D%17CN%5B%10%0C%0E%09%5CBL%253%1B%1FE%5D@%04?%1B%04PD_%08%12;%07IQF13(%17KHS%0E%01%20%03XJJ%17%0F%1E%1B%04XJJ%0B%18.%01%04XJJ%1B%14%10%04%04XJJ1:.%04%04XJJ-=%0E%0COY%1E%07%0D%03%17%1F%0E%1F%0DA%17)%17%0EO9%1A5%1CD%0F%19%02%04%16%13%16M%078/%138(%019%106%5C%0D%08%13.)Z%3ET%20&%5C%1E%18%1A%08%13%19%0C%0FPD%0F%19%02%04%16%13%16M%5C%5B%1FBRV@%5BQXN%0DX%07%0D%03%17%1F%0E%1F%0DA%13,#%0FOY%18%13%1D%19%01%19%09P%08%06%12%09%5CBL%253%1B%1FE%5D@%04?%1B%04PD_*%3E$%00IQF=%3C=%1F%00IQF%17%1E,%14KHS%0A&/%02XJ%1C%1E%18%1A%08%13%19%0C%0FX(%02%25%03XJ%1A%0A%08%00%1E%15%1ECISL_0:%5BBJ#0%5D@OX2$%1E%08%5CBNZK01%14%1B%08OYJH%05%0B%01%05%04%04%0A%0E%16M%13%136%14KH%03%1F%11%1F%12%02%0DA%17%0F%1E%1B%04XJJ-%1B9%0DOYH%06*)%11CN%5B%10.%0F%0A%5CB%1A%16%16%0F%1B%19%1D%04%09P%043%3C%08%5CB%1C%02%06%15%0D%1F%1AKO%13$%0B%1BE%5DB%3C%079%06%16%0E%5CB:X%14\'%0C%00%17CNY%1E%07%0D%03%17%1F%0E%1F%0DA1%3E3%0EOY%18%13%1D%19%01%19%09PK%15%01%1D%11%04%01PB:%25D/@%3C-%3E%1C%1E%18%1A%08%13%19%0C%0FX%0E;%13%02XJ%1A%0A%08%00%1E%15%1ECI#0/0:-H:%25D/@%3C-H@S6)6%1A%1B%117%3CC%03)45%5E%07%0D%03%17%1F%0E%1F%0DIQ%16%06%0E%13%05%11%0FXED$RGSWHXE%5DJ@%1B%03%1B%5BE_%03Y%1EZ%1E%18%1A%08%13%19%0C%0FX($*%02XJ%1A%0A%08%00%1E%15%1EC(%19;%13CN%5B%22%06%11%0B%5CBL5;.%1FE%5D@%228%0E%02PD_%00%08%08%05IQF%139#%15KHS%02,;%02XJJ=%25%19%08OY%1E%07%0D%03%17%1F%0E%1F%0DA!&%06%0EOY%18%13%1D%19%01%19%09PK(/7%1B%08OYJ:%134%17%1B%04XJ%3CPD%09%0D%12%1E%00%15%11%02%1AK&=%16%04PD%0F%19%02%04%16%13%16M%5C%1C%25%11%00IQD/%00%3E%13%13%02PD)CN%0D%05%14%16%0E%00%02%08%1EC40%01%11CN%0B%11%04%0C%18%06%05G%03%026%1DE%5D@.#$%04PD_2,%02%06IQF1#%0A%13KH%05%0B%01%05%04%04%0A%0E%16M%03!%08%15KH%03%1F%11%1F%12%02%0DAP4;(OYJJPE%1B\'%16%17KHQG%5C:%22%16%06IQD%5D%16%01%05%0D%02%0C%04%1B%05G%07%07%02%1EE%5D%10%15%15%17%14%0A%03T2%06%1B%0D%02PD_2,%02%06IQF%17%12%03%1F%00IQF%07,%0E%15KH%05%0B%01%05%04%04%0A%0E%16M-%0E%01%16KH%03%1F%11%1F%12%02%0DAPJS0&%07%02%0E%1BE%5D6OYJ:S6)6%1A%1B%117%3CC%252,5%5E%07%0D%03%17%1F%0E%1F%0DIQ%16%06%0E%13%05%11%0FXED%13UIPTLT@%0ABGJ%1CC%0B%01%05%04%04%0A%0E%16M%07%0A0%15KH%03%1F%11%1F%12%02%0DAP$%19%1E%01XJH#%06-%08%17%13KH%25E%5D%16%01%05%0D%02%0C%04%1B%05G%25%01;%1DE%5D%10%15%15%17%14%0A%03T.??%04IQF%17%1E,%14KHS%1E%011%0D%13KHS8%02&%01XJJ%1B%22%0C%0EOYH(/7%1B%08OY%1E%07%0D%03%17%1F%0E%1F%0DA%175$%0EOY%18%13%1D%19%01%19%09PK%0A%1F%07%10CNY8%0A!%0E%04%08OY%3EIQ%10%12%1E%09%13%17%08%17%03T:%3E#%06IQ%16%06%0E%13%05%11%0FXE%5C%04+%01%04IQD%5EC65%05%04PD%5DBLXHJ#F/6:+H:%250_CL%5B8J#0)0L+%3E%3CQD%09%0D%12%1E%00%15%11%02%1AK%0C%25)%04PD%0F%19%02%04%16%13%16M%5CCLQH:%25FU@%3C-JKP%3C=%12%08%13KHQD_CL+8J#6_JL+%3E%3CS6_0:-%3EJ#0)0L+%3E%3C#F/6:-J%1C%1E%18%1A%08%13%19%0C%0FX%20%22&%02XJ%1A%0A%08%00%1E%15%1EC%0A)%22%19%08OYH%06*)%11CN%5B*6%22%02%17CN%5B./%01%0E%5CB%1A%1B%117%3CC%07%1C)5%5E%07%0D%03%17%1F%0E%1F%0DIQ%16%06%0E%13%05%11%0FXED%04VDVVOZE%5DJCQVNZAZN%0DX%07%0D%03%17%1F%0E%1F%0DA5%1D5%0DOY%18%13%1D%19%01%19%09PD=%0D%5DD%5CWW%1E%07%0D%03%17%1F%0E%1F%0DA%17%1F0%0DOY%18%13%1D%19%01%19%09P%14/%02E%5D@%14%059%0B%1BE%5D@%08%12%09%11%1BE%5D@%22%12%02%05PD_%3E%01%1B%01IQF%139#%15KHS%0E%0D%0F%08%13KHS%1E%011%0D%13KHS,-?%04XJJ-%0B%1F%09OYH%0E%1A%07%04%08OYH%0E0%1B%1B%08OYH4(%17%13CN%0D%05%14%16%0E%00%02%08%1EC(%15%18%12CN%0B%11%04%0C%18%06%05GXHIPE_JL+%3EHS6)BLXK@Y6)@%3C-J:SL_0:%5BBJ#0_JL+%3E%3CQF%5C@F%5B8%3CQF%5C@%3C-JJPF/6N%5BKJ#0%5DBL+%3EH#FU@%3C-H@S6)@F%5B8%3CSL_0:%5BBJ#0_JL+%3EJYF/6:%0D%05%14%16%0E%00%02%08%1EC%0A%17%15%12CN%0B%11%04%0C%18%06%05GX8%3C#4%19%1F%0FXJ%3CS6)B%3C%5BBJ#0_JL+%3EJYF/6:%0D%05%14%16%0E%00%02%08%1EC$%12%02%12CN%0B%11%04%0C%18%06%05GX%04+%08%0E%5CBN%5BK%16%14%1C%1CCNY%1E%07%0D%03%17%1F%0E%1F%0DA%1F%01%06%0DOY%18%13%1D%19%01%19%09PK:%256-%06%13%18KH%25F/6N+&%176%09%5CB:%0D%08%13.)Z&36&%5C%1E%18%1A%08%13%19%0C%0FPD%0F%19%02%04%16%13%16MB%5ERCU%1CC%0B%01%05%04%04%0A%0E%16M5%0C%0E%16KH%03%1F%11%1F%12%02%0DAP%0E%01%20%03XJH#%06-%08%17%13KH%25E%5D%16%01%05%0D%02%0C%04%1B%05G%13%0A%0D%1EE%5D%10%15%15%17%14%0A%03TC2%0A;%03PD%5D@O%1F/%10%1FE%5DB%1A%16%16%0F%1B%19%1D%04%09P&)%15%0E%5CB%1C%02%06%15%0D%1F%1AKO%1F+%17%17%0E%5CBN+%088%1B%1D%17CN-KH%05%0B%01%05%04%04%0A%0E%16M%13!%17%13KH%03%1F%11%1F%12%02%0DAPF%5C0L+8@S6)@F%5B8%3C%25F/@%3C-%3E%3C%25F/6N+H:%250%5DAO%5BH:S6)6%3C%5B8%3C%25D_CLX8J#6U@%3C-H@S6)6L+H:%250)6L+%3EH#F/0L+8J#0)@%3C%5B8%3C%250_0:-8J#0)0LQH:%250)6N%0D%05%14%16%0E%00%02%08%1EC%20=%0A%17CN%0B%11%04%0C%18%06%05GXKIS6/@%3C+H@S6)6L+H:%250)@%3C-%3E:S6)6%3C%5B8%3C%250%5DDO%5BBJ#0_CL%5B8J#0)0L+%3E%3CQD%5D@%3C-J:SL_0:-%1E%07%0D%03%17%1F%0E%1F%0DA%1B*%1E%08OY%18%13%1D%19%01%19%09PKJ#6_0%3C%5BB:%25FU@%3C-%3EJ#F/6:-H:%250/@%3C-%3E:S6)6:YHIPFU@%3C-HISF/@%3C-%3E:S6)6NYII!%18,%05%04XJHQ%10%1F%1914M%0E%0C%0B2V%01%05%0D%02%0C%04%1B%05OY%18%13%1D%19%01%19%09PKQ7%5EG_QFWSOYY%5B%1FCTRNU6RN%0DX%07%0D%03%17%1F%0E%1F%0DA%0F/%15%08OY%18%13%1D%19%01%19%09PK0)(%17CNY8%16%22%0A%1A%08OY%3EI=%07%1B%0DOYJ%1C%1E%18%1A%08%13%19%0C%0FX47%0F%04XJ%1A%13%1F%22/%3C%1B*%0A%1FE%5D6Z=13%15%0E%5CB%3C%1B&%09PD)P*%221%0C%1BE%5D0%00%14%07%05PD_&=(KH%25P%1F%191484,&%17CN-X%1C%1E%18%1A%08%13%19%0C%0FX%1E%0D%3E%05XJ%1A%0A%08%00%1E%15%1EC%12%1D%1D%04%08OYH%12%15%1B%10CN%5B61%02%0A%5CBL%13,%19%1DE%5D@%04%05(%05PD_.??%04IQF%17%1E,%14KHS%02%16%01%17%13KHS%1E%011%0D%13KHS%0E%0D%0F%08%13KHS$#1%08%13KHS8$%11%00XJ%1C%1E%18%1A%08%13%19%0C%0FX8%0E3%05XJ%1A%0A%08%00%1E%15%1ECISF/@%3C-%3E:S6)6N%5BKJYF/6LXHJ#F/6:+H:%250%5DBLXH@S6)@F%5B8%3CQ%10%12%1E%09%13%17%08%17%03T%3E3;%00IQ%16%06%0E%13%05%11%0FX%0E#\'%00XJJ%1B%22%0C%0EOYH%0A)%22%19%08OYH%027%15%11CN%5B%0C%03%12%1D%17CN%5B%22%0A%0C%0F%5CBL%13,%19%1DE%5D%16%01%05%0D%02%0C%04%1B%05G%075/%1BE%5D%10%15%15%17%14%0A%03TCL%5B8J#0)0L+%3E%3CQF%5C@F%5B8%3CSL_0:YHISL_0:%5BKJS6_0:-8J#0)BN%0D%05%14%16%0E%00%02%08%1EC0)(%17CN%0B%11%04%0C%18%06%05GXK%062%1D%17CNYII)(%12%0EOYJHSE%25%22%1E%1F%00IQD%09%07%02%04C%12+%25%17P%01%05%0D%02%0C%04%1B%05G=-%18%1BE%5D%10%15%15%17%14%0A%03TC.#$%04PD%5D0%0C)%00%11%1BE%5D6OY%1E%07%0D%03%17%1F%0E%1F%0DA%17=6%08O9(%12%1BD%0F%19%02%04%16%13%16M%078/%138(3%1E%176%5C%0D%05%14%16%0E%00%02%08%1EC%0A5%1B%17CN%0B%11%04%0C%18%06%05GX%00.%00%08%5CBN+%088%1B%1D%17CN-KH%05%0B%01%05%04%04%0A%0E%16M%1F%0C%0D%14KH%03%1F%11%1F%12%02%0DAPL/6L+%3EH#FU@%3C-H@S6)6%1A%16%16%0F%1B%19%1D%04%09P.%09%15%09%5CB%1C%02%06%15%0D%1F%1AK.%115%06PD_*%00%19%05IQF13(%17KHS(%3C%06%04XJ%1C%1E%18%1A%08%13%19%0C%0FX%0A%10%0F%03XJ%1A%0A%08%00%1E%15%1EC%0A%17%15%12CN%5B%0C%03%12%1D%17CN%0D%08%13.)/&1=%06IQ0I%04#%13%06Z%1E%18%1A%08%13%19%0C%0FX$%11%0C%03XJ%1A%0A%08%00%1E%15%1EC,%08,%12CN%5B%0064%0A%5CBL%25/$%17%0E%5CBL1:5%1BE%5D@%00%22\'%04PD%09%0D%12%1E%00%15%11%02%1AK%04%11;%02PD%0F%19%02%04%16%13%16M%1F%04%1F%16KHS%0A&/%02XJJ%1B%14%10%04%04XJJ%0B%18.%01%04XJJ94%20%08OYH4%1E%06%16CN%5B%0C%03%12%1D%17CN%5B%0C)%0E%02%17CN%5B61%02%0A%5CBL%03,%16%1FE%5D@%04%05(%05PD%09%0D%12%1E%00%15%11%02%1AK%22%12%02%05PD%0F%19%02%04%16%13%16M%5C%1C%172%07IQD/%1C=%17%0D%02PD)C%10%3E+%0E%1BE%5DB%1A%16%16%0F%1B%19%1D%04%09P:6)%0E%5CB%1C%02%06%15%0D%1F%1AK%14%15%13%11%1BE%5D@6%1B%10%05PD_%00*%06%00IQF1#%0A%13KHS%1E%15%3C%02XJJ1%3E3%0EOYH83%1F%11CN%5B&)%15%0E%5CB%1A%16%16%0F%1B%19%1D%04%09P%228,%0E%5CB%1C%13%0C%0F%0B%19T*%148%07%5C5?&%06%04XJ:%13(%1CCN-X%13%1D%19%01%19%09P%22%120%09KC&%03+%05S6)B%3C!%00%0C%08%0EQ.%15#%0F%02PD)Q%00%045%0D%1BE5%18/%14H:%25A%25:%22%13KHQV%09%0D%12%1E%00%15%11%02%1AK%04%05(%05PD%0F%19%02%04%16%13%16M%5CJF+%3EJ#0%5D0L+%3E%3C%05%06%06=#+:%10=%09%5CB:M%08%0E6%07%17P%01%05%0D%02%0C%04%1B%05G%07%13#%1CE%5D%10%15%15%17%14%0A%03TCO%13%0A%0D%1EE%5DBMXH@S6)@F%5B8%3CQD_CL+%3EH%05%0B%01%05%04%04%0A%0E%16M-%1A%22%14KH%03%1F%11%1F%12%02%0DA%0B%18%3E%0DOYH%12%19:%11CN%5B6-=%02%17CN%5B./%01%0E%5CB%1A%16%16%0F%1B%19%1D%04%09P%10%0C%0E%09%5CB%1C%02%06%15%0D%1F%1AKO%07%25%15%15%0E%5CBN+%14;%1F%03%17CN-K%166%25%1B%08OYJ%1C%1E%18%1A%08%13%19%0C%0FX8%1A%12%03XJ%1A%0A%08%00%1E%15%1EC%20%13%19%16CN%5B%22%0A%0C%0F%5CBL%1F%09%11%1CE%5D@61%08%0C%1BE%5D@%22%0A%04%0E%1BE%5D@%10%083%07PD_%00*%06%00IQF%25%18%20%16KHS,%13%02%01XJJ!%08%12%0DOYH%205%18%11CN%5B%00%143%09%5CBL%134-%1FE%5D@2%20%19%06PD_%18%12*%09%02PD_%1C)%0AKHS%1A%0C;%01XJJ9(%13%08OYH,%22%0B%04%08OYH%0E%0E%22%16CN%5B6-=%02%17CN%5B.%119%0B%5CBL9$%09%1FE%5D@%04?%1B%04PD_%08%12;%07IQF=%1E%3E%1C%00IQF!%1D*%16KHS%1E%011%0D%13KHS(,$%00XJJ=5;%0COYH,%1C%0F%1CCN%5B%0C9(%08%5CBL%1F;1%1DE%5D@%14%1D%15%05PD_%0C54%06IQF%13%07%15%16KHS$3%03%00XJ%1C%1E%18%1A%08%13%19%0C%0FX%02%1E%1B%03XJ%1A%0A%08%00%1E%15%1ECI_J/*%10%11%0C%02PD)CNY8%06%10%1A%1A%08OY%3E%1C%1E%18%1A%08%13%19%0C%0FX%3C%1F%18%03XJ%1A%0A%08%00%1E%15%1ECI%17%0F%1E%1B%04XJH#%06-%08%17%13KH%25E%5D%16%0C%025%25#%02%16%09%05XJ%3CE%1E#%0A%09%13X%07%0D%03%17%1F%0E%1F%0DA%0B&%00CN%0B%11%04%0C%18%06%05G90&%1DE%5D@2%06.%07PD_%08(%08%06IQF%1B#%11%1F%00IQ%10%12%1E%09%13%17%08%17%03T%3E+%07KH%03%1F%11%1F%12%02%0DAPE%25%22%1E%1F%00IQD%5EC65%05%04PD%5DBLXH:#F/0LQH:%250_0L+%3E%3C%25F/6:+H:%250/@F%5B8%3C%250%5D%16%01%05%0D%02%0C%04%1B%05G%1F+%0FP%3C=%1AN%0B%11%04%0C%18%06%05G%030)%1B6%25%22%16-X%1C%1E%18%1A%08%13%19%0C%0FX%061%03OY%18%13%1D%19%01%19%09P%08%0E%00%0B%5CBL%1F%01%0B%08%0E%5CBL%13,%19%1DE%5D@2%3C&%0E%1BE%5D@%08%12%09%11%1BE%5D@%0C%17%09%05PD_%3E7%0A%04IQ%10%12%1E%09%13%17%08%17%03T&!%1BKH%03%1F%11%1F%12%02%0DAPE_0:%5BBJ#0_CL%5B8J#0)0L+%3EJ#0)BNZK$%0A%3E%18%08OYJHSE_0:%5BBJ#0%5D%16%01%05%0D%02%0C%04%1B%05G%17!%03P$7%0EK943Q%16%18%0E%13P%088-PY@L+H:%250/@%3C-%3EZ%0E%0C%06K%22$/%5CP%5D%1B%5DW@SVJHB%5ERERHC%16%18%0E%13P%0477V%03%03%0E%1C%06I=98WO@%1BPH_6(J@%0CSH%5CFXVYJ%1A%0B%1A%1D%1F%04%18K$,!%5D%10%04%11%10%04XEB%5DUAULH%02F%5BVBSWQW1?+MKPA%5BBR_US%0EJ%5DD%5BUDJZ%03%1B%15%19G12\'EED$TDTQI%5DEZWVS%19L%5BG*PA\'HC%1A%1C%02%0B%15K%20)+HCW%1FUQH%5DBYB@%1BPH%5DD%5DNY%10%16%11%19%17%03O12\'Q%16%17%0A%14%15CIH%02F%5BSFUQU%5D%0CZWIZPQW5:!MKQ%17%5CD%5BW@UU%5D%5BA%5ESAJZ%0A%08%00%1E%15%1EC%06.%22O%08%06%03%06AP%5D;XVEPQM%5DA%5DT%5DS%19IT5(RAU#QW5:!M*%22%1D6%13=(-%5E%5CE$#9%3C%5BH:S6)6%3C%5B8%3C%25@_JL+%3E%3CGEEXVAZR%5D%5D%1BYW@STMDNCW%1FUQH%5DBYBFVTL_%5DP%05%02%06%00%13V%09%16%05%02%06%00%13V%17%0A%14%15CIH%02F%5BVBRSU%5D%0CZWBT%25QW1?+MKQ%17YD%5BWGVDNXA%5EWYX%06.%22I@%3C+H:#FU@%3C-%3EJ#F/6:-H:%250/@%3C-%3E:SL_0:-%3EZ%1A%1F%11%0A%0CK%00%00%0B%08TCVIUVK%5CQ%5B%08BSQH%5ECB%5D57-EED%04S@SQO%5EQ%5B%1FASQH)%5DP%00&,JSV%16%19%02%11%08Z%1B%0C%07%0EGXS%19J%5DDY!US%0EJ%5DD%5BWGJ%5B=98V%00&,%5D1.%11E%0B%15%0D%06%0C%05KCW%1FUQH%5C@%5CB@%1BPH%5DE%5CNJKQ%00%5CDZR5NQ%17_D%5BSGPHC%0F%06%0E%06%1BX%1C%05%10%06%0E%13%05%11%0FX%06-%3E%5C%0D%05%14%16%0E%00%02%08%1EC%02+$%5CB%1C%02%06%15%0D%1F%1AK&%1B%17%03PD_%3E7%0A%04IQF=8%20%15KHS%06%25$%0A%13KHS8%02&%01XJJ%1B%18?%0FOY%1E%0A%0A;00%10%14%00%07PD)V%088%0DZ%1E%18%1A%08%13%19%0C%0FX%1A:%11OY%18%13%1D%19%01%19%09PK@#0_0:Y8J#0)%16%01%05%0D%02%0C%04%1B%05G),%22PD%0F%19%02%04%16%13%16M%5C@L+H:%250/@%3C-%3EJPF_0L+%3E%3C#F/6:YJJPF_0L+%3E%3C#F/6:%5BKJS6_0:-8J#0)BJ%5BBJ#0%5D%16%01%05%0D%02%0C%04%1B%05G)%0A%10%1AE%5D%10%15%15%17%14%0A%03TCL+%3EHSE%5C%0C-%00%00IQD%5EC%10&-%02PD%5DB%1A%16%16%0F%1B%19%1D%04%09P%22%0A%0C%0F%5CB%1C%02%06%15%0D%1F%1AKO%2531%13%0E%5CBN+%14;%1F%03%17CN-K$%12%02%12CNY%1E%07%0D%03%17%1F%0E%1F%0DA-%0B%1F%09OY%18%13%1D%19%01%19%09PD=%0D%5DD_TW%1E%07%0D%03%17%1F%0E%1F%0DA%0F%05%1A%09OY%18%16*.%130%22%20%22%04PD)V%0C%025%25C%1A&(%00+:6)%0E%5CB:M%00%04%09%03%170%14;%17IQ0%5C%1C53%04HC%1E%1D%00%0FM%143;%0A/C6%13%06%03PD%5D@O%25+%0D%1DE%5DB:XJZ%0B%04%1F%03%3CX2%06%10%05%5CBN%5BK%0E%02%05%19%08OYJ%3CE6)P%1A%1B%117%3C61?3%1F%00IQ0I%0472%00Z%1E%18%1A%08%13%19%0C%0FX%3C%17%0E%05XJ%1A%0A%08%00%1E%15%1EC%12%1D%1D%04%08OYH0%13%1E%10CN%5B%08,%0E%0E%5CBL5+%0C%1BE%5D%16%01%05%0D%02%0C%04%1B%05G%03%06%09%1AE%5D%10%15%15%17%14%0A%03T:%147%05IQF=%1E%3E%1C%00IQF%03)%06%13KHS%1E;%1C%00XJ%1C%1E%18%1A%08%13%19%0C%0FX%20.3OY%18%13%1D%19%01%19%09P%00.%00%08%5CBL%25/$%17%0E%5CBL%1F%01%0B%08%0E%5CBL%1B%04%0B%1CE%5D@2%20%19%06PD%09%0D%12%1E%00%15%11%02%1AK%08%12%01%03PD%0F%19%02%04%16%13%16M%25%18%20%16KHS,%13%02%01XJJ%1B%22%0C%0EOYH,6%14%17CN%0D%05%14%16%0E%00%02%08%1EC%0E%0E%22%16CN%0B%11%04%0C%18%06%05GX&%0B%17%0B%5CBN+%14;%1F%03%17CN-K8%01%04%1F%08OYJ%1C%1E%18%1A%08%13%19%0C%0FX%3C%039%05X%08%121%0FX&%13%3C%01H%03%01%11%1FG%17%13%22%1APVI%5C%06%02%13X$%05-%05MKQ%00%5ED%5BQBFQ%17_D%5BWCWHC%16%18%0E%13P%00%0C%0F%0FO%1C%0F%19%0F%04P$%05-%05LKW@XG%5DJ@%0CSHXBXUYJ%1A%0B%1A%1D%1F%04%18K(%09+%16B%1C%13%02%12%1DM%5C%5B%1FASY;,Y%5B%08BSUJ%5BEB%5D9%12\'%1AP%5C%5B%1FI\'Y%3C(@FW?WVK%5DB%5CTEJZ%03%0A%04(%05%5B%5E,%0C!%16P%1A%12%11%04%19%06O%08%06%03%06AP%5D%0CZW1PSU%5D%1BYWESSMDN%22%166%01%5C%1B%00%03%09YMH:#F/0LQH:%250_0L+%3E%3C%25F/6:+H:%250/@F%5B8%3C%250KCW%1FWQH%5CGZBFVTNU%5DQOAZWO%5CMNW%1FQQH%5DGXNK%01%13%1D%0C%1FP%04%11%10%04XED%13V@R%20L@D%04U@SWJ%5B%5DQ.%01%25%03EED%04Q@SPI_Q%5DREVPQV%17%06%10%12%5E%0A%0B$%16FO%5B8:S6/@F%5B8%3C%25F/@%3C-%3E%3CS6)6%3C%5B8%3C%256_0:-%3EHC%0F%06%0E%06%1BX%02%19%1E%11KO@%1BX%3CU0.S%5DS.LZG%5BQGPTQW=%1A!%12%5EIH%02@%5BW@TT%5D%5BA%5ERBJZ%1B%00%03%09J%5DX%03%0A%08%15%00%5C%0D%1E%1C%0A%08%00%1E%15%1EC%06%08.%16P%1A%1B%117%3C6%1F%08%3E%17KH%25P%1315%17X%07%0D%03%17%1F%0E%1F%0DA=%03%0E%09O%25%113%16%0EX%1C%13%25%0D%02T%3C%1B\'%09%13O%12%09%22%1A%08N%0B%00%0E%16%1E%00K*%1C%25%0F%1BP%13%1F1%1C%00I-%1F&%05%04%5C6%13*%03%17E%0B%15%0D%06%0C%05YCL%5B8J#0)0L+%3E%3CSE_@%3C%5B8%3C%256_0:-JLSL_0:YJZ%14%08%00K%08%1E*%0F%1BP%25%1C5%12K%16%0C8%1A%08JXH:#F/0LQ8%3CSL_0:-H:S6)6:%5B8%3C%256_0:-8J#0)6N%5C.%0D%3E%03%17B%5C%1C%06%15X$%1D%11%09%13%5E%12%09%22%1A%08%5C%06%02%13X%06%1F(%09%13%5EIH%02F%5BWDUWU%5BASVEJZ%03%01%11%1FG%1B&%11%17%0EO%1C%0F%19%0F%04P%06%1F(%09%13_IH%02F%5BUBQSU%5D%0CZWDU#QD%0F%18%10%19%17%02%10E%1F%00$%1E%00H%03%0E%15%18%02PKQ%17_D_QDULNZMSPYY%0A%13.%1A%08Z%1B&%11%17%0EH%1C%13%25%0D%02UE_0%3C%5B8:SL_0:-H:S6)6:%5B8%3C%256_0:-8J#0)6NOKQ%00_D%5BTBFQ%17_D%5BWBRHBED%13U@SW%3EHD%04U@SQLY%5DP%05%02%06%00%13V%17%0A%14%15CIH%02E%5BW@QTKHD%13V@SSKDN%00%0C3%0D%02EEB%5D_FULH%02F%5BUDPVQV%1F.%17%1F%00%5CS6/@%3C+H:%250_0L+%3E%3C%25F/6:+H:%250/@%3C-%3E%3CC%0F%06%0E%06%1BX%02%19%1E%11KO@%0CWH%5DD%5DPUS%19I%5DD%5B#YY%0A%13.%1A%08ZXUWO%5EBFW%1FQQJ_@%5DNK%18%02%17%03%07%1FG=%25%12%17%0EI%3E%15%22%0D%02#%061%1B%08%13%3EZ%17%03=%05%04M%04%15.%01%17C%08%1E*%0F%1BA_0:%5C*%08%02%03%17FO%5B8:S6/@F+%3EJYF/6:%5B8J#0)6L+%3E%3C#F/6:+H:%250)BN%5B.\'%0B%02%17@%00%045%0D%1BE%1B%05.%1E%00M1%04%0E%05%04YX(%11%17%1A%08ZX*%08%02%03%17A6%1F/%0F%1BDQ%1C%13%25%0D%02C%10%16%19%02%11%08Z%1B%0C%07%0EGXUWL%5EBFW%1FQQIXCYNJ%08%0A;%03%17VOFTWJ%5BY%5B%08BSUH_CB%5C%1B&%11%17%0E_@%5C%12%11%04%19%06O%16%1A%0D%00%0E%16%1E%00K%002%09%0E%1BP%13)%05X%0C%0F1%03%17G*%1C%25%0F%1BDO%1D%06%02C(;%00%1B%08ZXS%0EL%5DDZREFWMXCXNK%14%09%11%01%11C.3%0E%0E%1BQ%5C%5B%08FSQJ%5CFNW%08RQH_FBN%03%14%08%0C%0E%1CC.3%0E%0E%1BD%0F%08%06%03%06AP%5D%0C_W@T%25%5D%5D%1BYW@SRKDN%22$%1D%0C%02EED%04U@PUI%5DY%5B%1FASW=Y%5DP%1C%1F%0D(%16%0EI%0C%13&%0F%02P%02%1A%22%09%13OJ#6_0%3CQH:%25FU@%3C-%3EJ#F/6:-H:%250/@%3C-%3E:SL_0:-%3EM%1F/%1E%04%04YX%1C%1A%1F%11%0A%0CK%00%00%0B%08TCW%08RQ;Y1FW%1FQQN%5DAXNJ*%22%15%02%17V%002%09%0E%1BSI@%3C+H:#FU@%3C-%3EJ#F/6:-H:%250/@%3C-%3E:SL_0:-%3E%5EP%5D%0CZWD%22WU%5D%1BYWBQSMDNCW%1FQQLZG%5BJ@%1BPHT6_NK%01%13%1D%0C%1FP%1A%02%06%15%0D%1F%1AK%08%1E*%0F%1BV%09%0D%12%1E%00%15%11%02%1AK%04%09%07%0E%1BE%5D%10%15%15%17%14%0A%03TCF+%3EJ#0%5D0LQH:%250%09%0D%12%1E%00%15%11%02%1AK%22%0A%04%0E%1BE%5D%10%15%15%17%14%0A%03TC@W8%20%0F%0C%1B%08OY%3EIQD/2(;%0C%02PD)%16%01%05%0D%02%0C%04%1B%05G)%169%16%0E%5CB%1C%02%06%15%0D%1F%1AKOXH:%25FU@%3C-HISF/@%3C-%3E:S6)@%3C-%3EHQG%5C%0C-%00%00IQD%5D@O%5B8:S6/@%3C-%3EJ#F/6:-H:%250/@%3C-%3E:S6)6:Y%1E%07%0D%03%17%1F%0E%1F%0DA9%1A%15%04%04XJ%1A%0A%08%00%1E%15%1EC%166%17%5CBL%1F%01%0B%08%0E%5CBL%13,%19%1DE%5D@%04%05(%05PD_%00%08%08%05IQF%1B%09%0D%00%00IQF%1F%0C%0D%14KHS%02%16%01%17%13KHS%1E%011%0D%13KH%05%0B%01%05%04%04%0A%0E%16M5:)%1F%00I%1B%3E%25%04%04Y%18%13%1D%19%01%19%09P%1020%0E/%084!%0C%02%25V%09%00%15&\':%0B%08%1C%09OY%3E%5C9%3C:%04%04K%05%14%16%0E%00%02%08%1EC%166%25%1B%08OY%18%13%1D%19%01%19%09PKJ#6_0%3C%5BBJ#0)@%3C%5B8%3C%250_0:-8J#0)0LQH:%250)BLXK8++%13CNYII)(%12%0EOYJH%05%0B%01%05%04%04%0A%0E%16M-$,%1F%00IQ%16%06%0E%13%05%11%0FXE%25%22%1E%1F%00IQD_C%10%00!%05PD%5D%16%01%05%0D%02%0C%04%1B%05G%03(#%17%0E%5CB%1C%02%06%15%0D%1F%1AK*%221%0C%1BE%5D02%129%04PD)P%1A%16%16%0F%1B%19%1D%04%09P6-=%02%17CN%0B%11%04%0C%18%06%05GXB:%25F/6N+H@S6)@F%5B8%3CSL_0:-%1E%07%0D%03%17%1F%0E%1F%0DA%17%25%02%04%04XJ%1A%0A%08%00%1E%15%1ECI#0/0:-H:%25D/@L+HJ#6)6%3C%5B8%3C%250/@%3C-%3E%3C%05%0B%01%05%04%04%0A%0E%16M%25%22%1E%1F%00IQ%16%06%0E%13%05%11%0FXE_C%3C%5B8:YF/6LQH:%250_0L+%3E%3C%250_0:Y8J#0)BLXH:%25FU@%3C-J%1C%1E%18%1A%08%13%19%0C%0FX%3C%17%06%17%13KH%03%1F%11%1F%12%02%0DA5?&%06%04XJ:9%0E%1A%05%04XJ%3C#8%02%08%0C%13KH%25E%5DP%1A%1B%117%3C6%13%136%14KH%25P9!%09%17X%07%0D%03%17%1F%0E%1F%0DA%0B%08%04%1B%04XJ%1A%0A%08%00%1E%15%1ECI-=%0E%0COYJ:%134%17%1B%04XJ%3CPD%09%0D%12%1E%00%15%11%02%1AK**%05%11%1BE%5D%10%15%15%17%14%0A%03TC%3C-88%15%19%1CCN-H:%25D/2%12(%0D%02PD)%16%01%05%0D%02%0C%04%1B%05G%1F%01%0B%08%0E%5CB%1C%02%06%15%0D%1F%1AKO%04%1A%11%1D%02%12K%3C-J:S6)6%1A%16%16%0F%1B%19%1D%04%09P*6%22%02%17CN%0B%11%04%0C%18%06%05GX%17%18%08%08%1B%0DGX8%3CS6)BN+H@S6)@F%5B8%3CSL_0:%5BBJ#0_JL+%3E%3C%05%0B%01%05%04%04%0A%0E%16M%1F2%04%00%00IQ%16%06%0E%13%05%11%0FX%0E%01%20%03XJJ%17%0F%1E%1B%04XJJ%0B%18%3E%0DOYH,%08,%12CN%5B.%119%0B%5CBL%253%1B%1FE%5D@%14%059%0B%1BE%5D@2%16%08%03PD_%08%1E%14%0C%02PD_%3E+5%0C%02PD_%3E7%0A%04IQ%10%12%1E%09%13%17%08%17%03T.3$%0C%02PD%0F%19%02%04%16%13%16M%07%0A0%15KHS%3C%07%3C%0D%13KHS%20%04*%01XJJ%0B*%1D%0EOY%1E%0D%1D%19T%0C1\'%0C%02C%0B%01%05%04%04%0A%0E%16M=%1E%3E%1C%00IQ%16%06%0E%13%05%11%0FXE9%1B&%16KHQ6%1F2%04%00%00IQ0%5CB%1A%16%16%0F%1B%19%1D%04%09P%08%16%1A%00%17CN%0B%11%04%0C%18%06%05GX28+%08%5CBN+%14;%1F%03%17CN-K%0E,8%19%08OYJ%1C%1E%18%1A%08%13%19%0C%0FX(%068%0B%13KH%03%1F%11%1F%12%02%0DAPE!%11?%12KHQG%5C@L+H:%250/@%3C-%3EJPF_0L+%3E%3C#F/6:YJHSE_0%3C%5B8:YF/6LQH:%250_0L+%3E%3C%25F/6:+H:%250/@F%5B8%3C%250%5D%16%01%05%0D%02%0C%04%1B%05G%17%177%14%0E%5C*%08=%0F%02T%0E%05;%0B%13O%16%14*%18%08N%0B%0F%04%0CM-%06-%1C%00%5CZOO%1D%06%02C8?%1A%19%08ZXS%0EN%5DDZQDFWMXBRNK%18%0D%1D%19T*.%0A%0E%02C,5=%01J%14%09%11%01%11C%3E7%14%0C%1BQ%5C%5B%08BSRLZFFW%08RQO%5CABN%0B%10%16%11%19%17%03O)$%16%15%0E%5D%10%04%11%10%04XEB%5EPDULH%02F%5BWBTTQW-,%10%1D%00%5C9$%0E%06%04L%00%10(%01%17@O%07%0F&%14%0EIVZ%05%0D%05%1D%0B%1D%05%02%14%5C%20%17%20%18%08I%1C%06%0F%1F%19%1CQ%10%1C$%0D%1BDKCW%1FWQH%5D@%5DB@%1BPH%5DD*NJKQ%17%5BD%5BUBWDH%15E%5BWBVHC%0F%06%0E%06%1BX%02%19%1E%11KO@%0CPH%5DDYUEFWMXBRNJ:&%0F%00%17VO@%1BSH%5DFRB@%0CSH%5DDZUYX%201%17%19%08Z%13%121%14%0EO%09%15%15%02%0AC%0E%15%18%02PKQ%17_DZP@SLH%15E%5BT1SHB43%1C%0A%13%5EIITB%5DQEFQ%17_D%5BWAWHC,=%11%0A%13HJC%0F%06%0E%06%1BX%02%19%1E%11KO@%1BPH%5EL_J@%0CSH%5CA%5DUYY8?%1A%19%08ZXUXKZBFW%1FQQO%5E@%5BNK%18%17%19%1FT%3E#%01%0E%02EED$VDWWMZ@_P.S%19ITG%5E!BSHC%1A%1C%02%0B%15K4%3C%1C%19%08%5BXS%0EN%5DDZU@FQ%00%5CD%5BV@JH%0B%1A%1D%1F%04%18K4%3C%1C%19%08N%0B%00%00%0B%08TCW%1FQQH%5BC%5BJ@%1BPH%5C5/NJ6%25%09%00%17VOBUSJ%5CBNW%1FQQH%5DEYNK%01%13%1D%0C%1FK&15%07C%0E%15%18%02PKQ%00T0S#5WLH%22@%5CT@UVKX%5DQ24%12%0C%1BP5%22%1D%1D%00_E,%1B&%0B%13M%0D%1D%03%13%1F%0FOKQ%00%5CD_%251NQ%17_DYUETHBED%04S@SQN%5DQ%5DREWUQV%16%19%02%11%08Z%054%19!%0B%13H%5C9%029%07%04+%22(%02%00%176%5C%0D%01%13%1D%0C%1FP%1A%0D%1E%13%1D%19%01%19%09P:%0C2%01%17P%1A%16%16%0F%1B%19%1D%04%09P%14\'%0C%00%17CN%0B%11%04%0C%18%06%05GX:.;E%5DBLX%0C5-%00%17CNY%1E%07%0D%03%17%1F%0E%1F%0DA),%1F%06%04XJ%1A%0A%08%00%1E%15%1ECIS6)BL+%3E%1C%14%08%00K%143%0D%0C%1BP/I%13%0E%1E%1C%18OXI%2062CTO%0F%14%00%0EAMZ%19%09%0B0%03%12%1BZAV)%3CROC%09%10%15IKR%03%16%0E%0A%05%1CE%5CA%00%03%11VGE7B#/OXI%06%15?=/OXI%1D%03%02CTO%11;&\'AMZ%18%03%0DE%5CA%2234#IKR%1E%07%0C9VGE%11%14%07ZAV%1AE%5CA+&2VGE%01%1E%1FZAVZ%13V%17E%0C%1DVGE%12%09CTO%11IKR)!:OXIVQ%12DR%19%00IKR)7)OXIV%04%17@Y1S7@ROC%22=\'+E%5CAP%0EK%07%1FFUAMZ%3E%228E%5CAP%5D%19%047E%04%17CTO\'52-AMZ%5C%00%1FM%03H%16ZAV!#%25AMZ%5C%04@%16Z%17%15ZAV87!56,8.0?)=%3E$1))$0%22\'?)1!,8C@%5E1SOBROC%5BMUM;WGDRF\';6&45-7,29/?=:.4*!7\'$2&%3C%18%17%01%15%16%0C%18%0E%10%1F%09%1C%1D%05%0F%17%0B%06%16%04%05%1D%07%1F%03E%5CA=ZNTJA,DE%5DG_%18%17%01%15%16%0COXI%13%10%1E%1EZAV%15%10%0C%16%07%02OXI%1F%0D%18%1DZAVIKR6CTO(%1EU@PUZAV%0BE%5CA%0B%0E%1CVGE,A%5D$OHIKR%10%17%0E%0DW%08E%5CA%07%053%09%0E%10%102%12%19%1AVGE&AMZ%1BVGE%09AMZ%1EVGE%17%02%17ZAV%0C%1B%0B%05%00ZAV%0E%14%0E%1D%16%1EOXI%1D%03%02%1BZAV%15%10%06AMZ%12%0F%17E%5CA%07%05%1B%07%00E%5CA%07%05%0B%07%15E%5CA%00ZAV%14%14%12AMZ%5BVGE%10%1E%06%04%1BVGE%16%1E?%05%1C%07%15%101%05%01%03%11%01IKR%14%1DG*5IKR%25CTO%12%163%0B%09%16%0EOXI7ROC\'OXI%06%0E%18%10%0FOXI%07%05%13%12BOXIYROCCOXI%1B%0D%06CTO%01%1C%01\'%1D%16%07%1A%08%0D7%1B8%17ZAV%14%14%0B%1FCTO%01%1C%01!%1E%1D%1E%1A%1E%0DE%5CAA%0EOXI%16%0E%18%16%04%0B1%10%11%16%19CTO%05%15%1C%07%1F%07%22%1A%0F%1E%1D%16AMZ%08%0F%1D%01%0AAMZ%17%03%10%12%0A%05CTO%15%1C%016%03%12%04%0C%00%16%07%0FAMZ%10%04%0A%10%10%07%16ZAV%09%00%11%19CTO%15%1C%05ROC%1E%1A%1E%0DE%5CA=%0D_A_U,%16SMYFY1#(S)3)*0&Q%5B?+%25PU,%1B%20M_VGEB62%3E7#+0&Q=%0D_A_U,%16SMYFIKR%10%07ZAV%0C%1B%11%19%1A%0C%0BVGE%1AAMZ%06VGE%0AAMZ%0C%12%18%16%09%14%17ZAV%0D%10%10%1CCTO%16%16%1A%0EAMZ%0D%07%17%11%0D%1CCTO%10%00E%5CA%1E%0B%07VGE%0E%1E%14%5B1VIKR%1D%12%08%1A%0AIKR%17%1A%06%135%0D%0C%0E%14CTO%14%1E%17%03Y=_SWHYQ@_DHTPE%5CA%15%03%13%0A+%10%01%05CTO%15%0D%07%0D%1A%169%0B%1F%15%10ROC%18%18%04%18%5DPEGFMROYP?F%5BSHHGKAMZ%0C%12%0B%1A%09%14!%0F%1C%12IKRR%11%0C1V%18F,ACTO%00%16%1B%16AMZ%0F%1EY6%0D%1F%00%05%13%07%0AYB%04%1AG%12%09%17%1A%11%01%12%09%1AJY%18%0D%1F%1C%19%0F%07%1A%10ROC%07%1A%07%0A%00%10%14\'%0F%07%12IKR?CZAV%1F%00%0E%1DCTO%0B%10%11ROC%09%10%0B%09%14%01%05CTO%15%18%03%07AMZ%1D%03%1E%1C%0C!%12%1E%17VGE%10%14%10%1EOXI%16%0E%18%03ZAV%0B%12%00%10%5BXNTUDU?FF1S7@N_K$JOIKR%17%1A%06%132%1C%0D%16AMZ%5BF%15%1C%13%04%1A%0E%16%12%00X%11%05%01%0F%1E%0BYXO%01%1C%05%13F%3E9-32&OXIQB%1D%1A%1B%0A%0F%1D%1C%16%08%5E%19%0B%14%1C%14%0FQ%5EG%0F%09%16%19B6?%25=\'5UO%5C%12%19%0C%03%0D%06B)?\'S%3E+%25N)7)S.;40%5D2.%3EJ89%25%3E_2)!IKR%16%1F%05%1D%07%154%0E%01%1B%0BOXI;%05QTL_(%1EUEWSJ;\'%20U!=%3C9:%22Y;%08%22TJOXI%06%12%1D%1A%1EOXI;%08%22TJOXIUBAMZ_(%1EUA%5BQJ/)69BQCTO%16%18%111%05%12%18%0BVGE%12%10%17/%11%02IKRQCTOMIKRR%15%0C%19VGE%10%16%11%0BWTMANCG%5CST7@S%5D%5D%5DGOIKRRG%5C%1A(LM%04AMZ%0D%03%0A%01%0D%03%16ZAV%0B%12%00%10%5B$JJHDNBBFQU7@KAMZ%12%09%0F%106%1ECTO%0A%10%1B%07%25%1CZAV%1A%19%0D%02%16:%1E%12%11E%5CA%01%0D%1D%07QGVE_XKPUG,DBFQ%5EK%5CROC%18%18%04%18%5DSHBFN(IYVI_DFOIKR%17%1A%06%13VGE%10%16%11%0BWWHYQ@_%5DHJWLTXCTO%14%1E%17%03YA%5EKJKAT%5DA$JWU%5B%5BCZZAVHG%12%09S9%1A%01%16%10B$:ZAV7%12BUPOOXI%07%05%13%12BMRMYPEEFM(LDN_A$JOIKR%1D%1A%04%1A1%10%11%16%19CTO%12%1C%0D%160%1F%03%18%08IKR%03%1A%0D%17%12IKRF=Z1VYE%5CA%03%12_!%1C%1A%10%16%1A%0BSF%0A%10%10%18%15ZAV%0B%12%00%10%5BXKRUGVG_X1SHYLGZZAVA;R?CJNW%09%0DB%22%16%0D%10%03Y%20+AMZ8\'-=\'#6._261#(SB*2:%5CROC%06%1A%00%0DE%5CA%14%06%10%04%18%19!%1E%1E%1A%10%15%10%01%07%3E%03%0F%0D%07%0D%1C%0D%1FCTO%0A%10%12%0A%05%16%18OXI%13%0B%1D%07%0F%0DVGE%11%05%01%05%14%03IKR%12%01%0F%1E%12%1C\'%03%15%1A%0B%13!%0B%14%06%18%16%04%0BVGE%03%15%17)%10%0A%16%071%05%1C%1AOXI%14%10%12CTO%10%01E%5CA%1FZAV%1C%19%0E%18%03%19%1AVGE%11%1E%06%18%1C%03T%1A%14%14%01ZAV%18%06%11%14%07%19OXI%16%10%14%12%1E%1A#%15%10%0F%14%1D%1EOXI%11%0B%07CTO%05%15%14%11%02=$%1E%0B%1CE%5CA%10%02%16%16IKR%18%1D%04%1A%141!/=CTOZ%10U%11%05%0A%06%1A%5B%5B%17%03%12%18%0D%0D%09%0C%1B%06KCTODGIM%18MZAVYI%11%1C%12%06%13XEZ%11%1C%12%06%13XIKR%10%03%1A%1A%08%1D6%0A%18%1F%0EOXI%10%0EAMZ%0E%13%1C%07%1B%22%16%06%1A%05%0D%1A%10AMZ%0C%0B%18%19%0EAMZC%04GQ%5E%5E%11TOXI%01%07%09%07)%10%08%0D%10%0C%05CTOCY;%08%22TJOXI%11%03%08CTO2%16%11%03%08SV%1DXRE%5CAOE%1DXY;%08%22TJ%0F%07%1A%10BM%11TOXIZ%11M%5C%08AF7%1F1VS%0E%1E%1FY%16%0E%1E%00%0F%0CF%10%1BBAMZEVGEB$\')OXI%16%0E%14%12%18-%03%1A%01R%3EZ%1E%18%1A%08%13%19%0C%0FX%20%0C%0E%0A%13KH%03%1F%11%1F%12%02%0DA%13%02%0C%0DOYH%06*)%11CN%5B%0C9(%08%5CBL5+%0C%1BE%5D%16%01%05%0D%02%0C%04%1B%05G%1F%19%09%15%0E%5CB%1C%02%06%15%0D%1F%1AK%14?%14%06PD_%04?%20%06IQF%03%25%1DXJJ%0B%08%04%1B%04XJ%1C%1E%18%1A%08%13%19%0C%0FX%02%20%3E%0A%13KH%03%1F%11%1F%12%02%0DAPF/0L+8J#0)@%3C%5B8%3C%250_0:-8J#0)0L+%3E%3C%25D_CO5%15/%1CE%5DBMXH:%25FU@%3C-HISF/@%3C-%3E:S6)@%3C-%3EHQD%09%0D%12%1E%00%15%11%02%1AK6%25;%0C%1BE%5D%10%15%15%17%14%0A%03TC%14%059%0B%1BE%5DB%3C%1B:%02%08%0E%5CB:XJ%1C%1E%18%1A%08%13%19%0C%0FX%06%25$%0A%13KH%03%1F%11%1F%12%02%0DAP4%1D%1A%05XJH#%1A.%0C%09%13KH%25E9-%0CXJH%05%0B%01%05%04%04%0A%0E%16M995%1D%00IQ%16%02%0A%15P%04/1%00%17VO@%1BX%3CU0.S%5DS.LZG%5BQGPTQV%03%03%0E%1C%06I%1F#=%06%04LKPK%5CEXUUS%0EJ%5DD%5BVFJH%0B%1A%1D%1F%04%18K%066$%19%08N%0B%00%00%0B%08TCW%08Z%25@)1_J@,UO%5ED%5DPCVHB%0A:%22%0A%13%5E@%1F;#%04%04OKQ%00%5CDYUFNQ%17_DZWCPHBED%04V@SQI%5CDNW%08RQH%5D5B%5C%12%11%04%19%06O%08%06%03%06AP%5D%1B%5DW@SUNHB%5ERDVHB%0A:%22%0A%13%5EIH%15E%5B%25DSLH%02F%5BRDWQQV%0F%08%08%1E%10%15X$;\'%0A%13%5E%06.:%1B%08Z6%16%0F%1B%19%1D%04%09X&%0F%02%0F%5C%3E%09%09%07IQA%03%13%01%1B%00IQA%25:%22%13KHT,%1B%1C%0FXJHQE%5DP%10%18%0D%03PDO%07%02%04C%023.%19%08Z9,-%15%0E/%0849KHS%1E%0D%3E%05XJ%3CC%1B%15%19G5/\'%15%0EICW%1FQQM%5EB%5BJ@%1BPH,7/NK%14%09%11%01%11C%22%3C%25%0C%1BQ%5C%5B%1FASX%3CUY%5B%08BSUN%5B@BN%03%14%08%0C%0E%1CC%22%3C%25%0C%1BD%0F%08%06%03%06AP%5D%1B%5DW@RVMHB%5ERFUHB(8-%0A%13%5E@%1B&7%06%04OKPK%5CEX%5EUS%0EJ%5DD%5BTAJ%5BP_BYUIQDH%02F%5BW@PUQV%16%19%02%11%08Z%1B%0C%07%0EGXRXN%5BMZB@%0CSH%5DDYQYY$4+%19%08ZXS%0EJ%5DG_V@NQ%00%5CD%5D%22DJZ%03%0A%22%3C%08%138,:7%10CN-%5E(7!%19%08%3C%17%07%05%1CE%5D@**;IQ0O%22(%3C%0E%02#%02%12%0E%0FXJ%3CE%3C9%1F%00K%1E%03%0A%08%15%00%5C%0D%1E%03%0A%08%15%00%5C%0D%11%04%0C%18%06%05G%1756%17%0EO%16%3E3%07%02PDO%0D%12%1E%00%15%11%02%1AK%22%16%17%0F%1BE%5D%10*%221%0C%1BE%5D0%0C5%0BIQ0I%00%15&\':%13$%1F%0COY%3EZ%05%0B%01%05%04%04%0A%0E%16M%13%03%10%1E%00IQ%16%06%0E%13%05%11%0FXE%5C@F%5B8%3CSL_0:YII%1B%04%18%0DOYJHSE_JL+%3EH%05%0B%01%05%04%04%0A%0E%16M5%08%09%1E%00IQ%16%06%0E%13%05%11%0FX(%3C%06%04XJJ%1B%14%10%04%04XJJ%1B%18?%0FOYH4(%17%13CN%0D%05%14%16%0E%00%02%08%1EC%02%1D%1C%1A%08OY%18%13%1D%19%01%19%09P%17%09%11%1E/C*%18%0E%05PD%5D@O=%1B%04%15%0E%5CBN-X%1C%1E%18%1A%08%13%19%0C%0FX%1A.%0C%09%13KH%03%1F%11%1F%12%02%0DA%1B%18?%0FOYH%0E%1A%07%04%08OYH$%20%22%13CN%5B%00%143%09%5CBL%03%16;%12%0E%5CBL%25%15,%1EE%5D@%04?%1B%04PD_%220*%0C%02PD%09%0D%12%1E%00%15%11%02%1AK%3E%11%08%0F%1BE%5D%10%15%15%17%14%0A%03TC%22%12%02%05PD%5D0%0C)%00%11%1BE%5D6OY%1E%07%0D%03%17%1F%0E%1F%0DA%0B:%15%05%04X69%1C%03%17B%1C%02%06%15%0D%1F%1AK%14#+%02#8,%0F%09%13%3EZ%05%20%3E/%0C%13KHC%0B%01%05%04%04%0A%0E%16M%03%13%01%1B%00IQ%16%06%0E%13%05%11%0FXE_0%3C%5B8:SL/6LQH:%250_0L+%3E%3C%25F/6:+H:%250/@%3C-%3E%3CQF%5CC%08%3C%12%06PD%5DAO%1F/%10%1FE%5DBN%0D%05%14%16%0E%00%02%08%1EC8%01%04%1F%08OY%18%13%1D%19%01%19%09PKJ#6_0%3C%5B8%3C%25F/@%3C-%3E%3CS6)6%3C%5B8%3C%256_0:-%3EHSE%5C%002:%06IQD%5EC2%0A;%03PD%5DB%1A%16%16%0F%1B%19%1D%04%09P%10%14%22%07%17CN%0B%11%04%0C%18%06%05GXB@#0_0:Y8JYF/6:%0D%05%14%16%0E%00%02%08%1EC4%0E%0E%1F%08OY%18%13%1D%19%01%19%09P%00.%00%08%5CBL%1F%01%0B%08%0E%5CBL1%08%15%1AE%5D%16%01%05%0D%02%0C%04%1B%05G%1F%115%12%0E%5CB%1C%02%06%15%0D%1F%1AKO%17)%11%1BE%5DBLX:2%3E%0A%5CBN%0D%05%14%16%0E%00%02%08%1EC0%0B:%1E%08OY%18%13%1D%19%01%19%09PK%12%15%1B%10CNY8%0A!%0E%04%08OY%3EIQ%101%0D%13%1E%00IQV%12%1E%09%13%17%08%17%03T%00%08%3E%09%02P%20%04:%0D%13J%1A%0A%08%00%1E%15%1EC%12+%25%170*%002%0B%1B0O%16%01%05%0D%02%0C%04%1B%05G=)%25%13%0E%5CB%1C%030)%1BP/6%5C%13%0C%0F%0B%19T%04+7%08%02E%1E?)%08%13KHC%0E%1B%05%14%04C(?%15%1F%08Z%1F%11%25%1EE%5DP%04%1F%0D%12%0CM%1F%22&%1B%00%5C%1B%0C,%08OYX%02%17%03%07%1FG5\'%13%13%0EI%00&\'%07IQV%17%04%09%03%17A%1F+%01%00%04M*%04%1F%09%5CB%5C%06%02%13X,5%07%0C%13%5EII%5EEZU@FQ%17_D%5BWAUHC%16%18%0E%13P%00%22%17%06%17P%10%18%0A%0D%1DE5*%0B%1B%00%5DP_BYTBWDH%02F%5BW@WUQD%0F%18%10%19%17%02%10E5*%0B%1B%00H%03%0E%15%18%02PKQ%17_D%5BPGULH%15E%5BV5\'HB,5%07%0C%13%5EIH%02F%5BTAQUU%5BCZUIJZ%1B.%1B%00%04%5BHZ%1A%1F%11%0A%0CK%00%00%0B%08TCW%1FQQK%5CF_JFTPJT%5DQ&1%0F%0A%1BP%17(%08%1B%00%5D%0B.%1A%06%04+&%25%0A%06%176XXS%0EN%5DDYW@FWMXB%5CNJKQ%17_D_VFSLH%15E%5B_D%20HC%0F%06%0E%06%1BX%02%19%1E%11KO@%0CSH%5EGYQ%5DS%19I%5DB)TYY%209%01%1F%08ZXS%0EN%5DDZRCFWMXB%5DNK%18%0D%1D%19T%080%12%0F%02EOVP%04%1F%0D%12%0CM13%02%1C%00%5C%0B.%1A%06%04+%00%22%17%06%176%5C%06%02%13X4\'=%0C%13%5EIH%02E%5BW@PPOHD%13V@SS;DO%10%0B%15%17A98-%00%04K%14%09%11%01%11C%3E#5%0A%1BQ%5C%5B%08ASQH_BXB@%1BPH%5DFXNY%18%12%0F%04%00%08%0FX:2.%06%17B%1C%13%02%12%1DM%5C%5DPCZWU%5D%1BYWCWUMDN24&%08%02EED%04S@SPHXQ%5DREUPQV5%3E%3E%1B%00%5CP%5D%0C%5CR%12%00%05IXY%5B(GQWOYB_UEJZ%1A%1F%11%0A%0CK%00%00%0B%08TCW%1FWQH%5DA%5BB@%1BPH%5DD(NJ:2.%06%17VOFUSK%5BY%5B%08BSPJ%5BFB%5C%0B%006%1A%01%17@Z%1F/&%13%0E/%22%20%08%08%02%25E13%02%1C%00:%13$5%00%04-K%20-4%1F%08N.KQ%00%5CDZQHNQ%17_D%5BRBUHQV%09%09%15%15%02%0AC%0E%15%18%02PKQ%17_DZPESLH%15E%5BT4&HB4\'=%0C%13%5EIH%15E%5B%5E1ULH%02F%5BSFQRQV5%3E%3E%1B%00JSV%16%19%02%11%08Z%1B%0C%07%0EGXS%0EN%5DDZTFFWMXBZNJ:2.%06%17V&%25:%0A%1BQ13%02%1C%00:=)%06%00%04-%5CIH%02@%5BW@WS%5D%5D%0CZW@SXQW%5C%5B%08ASQH%5EDXBFVTOX%5DP%05%02%06%00%13V%09%16%1A%030)%1B6%13-%12%1B%00%3CP%0E#%09%0B%13JZ%05%0F%06%0E%06%1BX%02%19%1E%11KO@%1BPH_ASJ@%0CSH%5CE%5BSYY%209%01%1F%08ZXS%0EJ%5DB%5DQFNWA%5DERNK%00%22%17%06%17VO@%1BSIZL%5DBCJZ%1A%1F%11%0A%0CK%1E%1C%05%10%12%1E%09%13%17%08%17%03T%3E7%20%08%02PD%0F%19%02%04%16%13%16M%5C@L+H:%250/@%3C-%3ELSL_0:YHIPF%5C0L+8@S6)@F%5B8%3C%25F/@%3C-%3E%3C%25F/6N+H:#F/0L+%3E%3CS6_0:-%3EJ#0)0L+%3E%3C#FU@%3C-%3E%3C%25D%5EC2%1A%0D%09PD%5DB%1A%1B%117%3CC%25%3C%035%5E%07%0D%03%17%1F%0E%1F%0DIQ%16%06%0E%13%05%11%0FX%5CG%16%5C%1B%117%3CC%1F%00Q4%5E%07%0D%03%17%1F%0E%1F%0DIQ%16%06%0E%13%05%11%0FX%5EG%16%5C%1B%117%3CC99_4%5E%07%0D%03%17%1F%0E%1F%0DIQ%16%06%0E%13%05%11%0FX%5E@%16%5C%1B%117%3CC%13%0DV4%5E%07%0D%03%17%1F%0E%1F%0DIQ%16%06%0E%13%05%11%0FX%5ED%16%5C%1B%117%3CC=&T4%5E%07%0D%03%17%1F%0E%1F%0DIQ%16%06%0E%13%05%11%0FX%5EA%16%5C%1B%117%3CC%1F%08%3E2%5E%07%0D%03%17%1F%0E%1F%0DIQ%16%06%0E%13%05%11%0FX%5EB%16%5C%1B%117%3CC%13%5C42%5E%07%0D%03%17%1F%0E%1F%0DIQ%16%06%0E%13%05%11%0FXU%09P%0C%025%25V$1=%25M%05%14%16%0E%00%02%08%1EKH%03%1F%11%1F%12%02%0DAK%5C%09P%0C%025%25V%0EF%25%25M%05%14%16%0E%00%02%08%1EKH%03%1F%11%1F%12%02%0DAIT%09P%0C%025%25V(%0E:%25M%05%14%16%0E%00%02%08%1EKH%03%1F%11%1F%12%02%0DAK_%09P%0C%025%25V,%01\'%25M%05%14%16%0E%00%02%08%1EKH%03%1F%11%1F%12%02%0DAIY%09P%0C%025%25V,%03%02$M%05%14%16%0E%00%02%08%1EKH%03%1F%11%1F%12%02%0DAJT%09P%0C%025%25V%0E@%00$M%05%14%16%0E%00%02%08%1EKH%03%1F%11%1F%12%02%0DAJX%09P%0C%025%25V%1A%06%0F$M%05%14%16%0E%00%02%08%1EKH%03%1F%11%1F%12%02%0DAO%10O%00%15&\'O%0B%00L)Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECPN%10O%00%15&\'O-9%15(Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECPH%10O%00%15&\'O%17%05G)Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECRA%10O%00%15&\'O)%22A)Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECUH%10O%00%15&\'O%0B%022(Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECPO%10O%00%15&\'O5!%0C(Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECSI%10O%00%15&\'O%17%075(Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECRO%10O%00%15&\'O%13%08%02(Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECP@%10O%00%15&\'O=/%1A(Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECR@%10O%00%15&\'O1$.(Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECPI%10O%00%15&\'O9%14$(Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECSH%10O%00%15&\'O-;%3C(Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECSO%10O%00%15&\'O=%031%12Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECSN%10O%00%15&\'O!&%03%12Z%16%16%0F%1B%19%1D%04%09XJ%1A%0A%08%00%1E%15%1ECX%05V%1F%1914M%20%11%17%0DV%01%05%0D%02%0C%04%1B%05OY%18%13%1D%19%01%19%09PRS%05V%1F%1914M4%3E%1F%0DV%01%05%0D%02%0C%04%1B%05OY%18%13%1D%19%01%19%09PQY%05%10%5D\")") }(); const wRSkc = Math[krVD.khgB(0)](Date[krVD.UYsB(1)](2026, 11, (0O334664274 - 0x37368B9)) / 86400000); const QMJkc = 7.8e11, sOMkc = 86400, siAlc = 0.1, UjDlc = sOMkc / siAlc, ofulc = 0.34; const Qgxlc = 62104118, kcolc = Date[krVD.UYsB(1)](2026, 11, (0O334664274 - 0x37368B9)) / 1000, Mdrlc = 5.2; function gZhlc(Iallc, kAmic, MBpic) { let gxgic = Math[krVD.QTnB(2)](Iallc | (0x75bcd15 - 0O726746425), 0x9e3779b1) ^ Math[krVD.QTnB(2)](kAmic | (0x75bcd15 - 0O726746425), 0x85ebca77) ^ Math[krVD.QTnB(2)](MBpic | (0x75bcd15 - 0O726746425), 0xc2b2ae3d); gxgic ^= gxgic >>> 16; gxgic = Math[krVD.QTnB(2)](gxgic, 0x7feb352d); gxgic ^= gxgic >>> 15; gxgic = Math[krVD.QTnB(2)](gxgic, 0x846ca68b); gxgic ^= gxgic >>> 16; return (gxgic >>> (0x75bcd15 - 0O726746425)) / 4294967296; } const Iyjic = cuaic => 5e11 + 1.5e12 * gZhlc(cuaic, (0x75bcd15 - 0O726746425), (0O57060516 - 0xbc614d)); const Evdic = [[0.32, 1900], [0.18, 377], [0.09, 83]]; function YqUhc(AsXhc, AMKic) { let cONic = AMKic; Evdic[krVD.MGaz(3)](([wJEic, YKHic], sGyic) => { const UHBic = (15658734 ^ 0O73567354) * Math[krVD.YVpz(4)] * gZhlc(AsXhc, (0x75bcd15 - 0O726746425), (15658734 ^ 0O73567354) + sGyic); cONic += wJEic * YKHic * (Math[krVD.wqUz(5)](UHBic) - Math[krVD.wqUz(5)](AMKic / YKHic + UHBic)); }); return cONic; } const oDsic = (QEvic, QYijc) => (0O57060516 - 0xbc614d) + Evdic[krVD.QPjA(6)]((samjc, [MVcjc, oXfjc], ISWic) => samjc + MVcjc * Math[krVD.oihA(7)](QYijc / oXfjc + (15658734 ^ 0O73567354) * Math[krVD.YVpz(4)] * gZhlc(QEvic, (0x75bcd15 - 0O726746425), (15658734 ^ 0O73567354) + ISWic)), (0x75bcd15 - 0O726746425)); const kUZic = (EPQic, gRTic) => Iyjic(EPQic) * YqUhc(EPQic, gRTic) / YqUhc(EPQic, sOMkc); const glHjc = new Map(); function ImKjc(ciBjc) { var EjEjc = krVD[krVD.khgB(8)](); while (EjEjc < krVD[krVD.UYsB(9)]()) switch (EjEjc) { case (0x75bcd15 - 0O726746425): EjEjc = glHjc[krVD.QTnB(10)](ciBjc) ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): EjEjc = krVD[krVD.UYsB(9)](); return glHjc[krVD.YVpz(12)](ciBjc); }let Yevjc = (0x75bcd15 - 0O726746425); var Agyjc = krVD[krVD.khgB(8)](); { let Ubpjc; while (Agyjc < krVD[krVD.UYsB(9)]()) { switch (Agyjc) { case (0x75bcd15 - 0O726746425): Agyjc = krVD[krVD.MGaz(11)](); Ubpjc = wRSkc; break; case (0O57060516 - 0xbc614d): Agyjc = Ubpjc < ciBjc ? krVD[krVD.wqUz(13)]() : krVD[krVD.UYsB(9)](); break; case (15658734 ^ 0O73567354): Agyjc = krVD[krVD.QPjA(14)](); Yevjc += Iyjic(Ubpjc); break; case (0O334664274 - 0x37368B9): Agyjc = krVD[krVD.MGaz(11)](); Ubpjc++; break; } } } glHjc[krVD.oihA(15)](ciBjc, Yevjc); return Yevjc; } const wdsjc = (YCtgc, AEwgc) => gZhlc(YCtgc, AEwgc, (0x9D8DE4 - 0O47306735)) < ofulc; const Uzngc = [{ [krVD.khgB(16)]: krVD.UYsB(17), [krVD.QTnB(18)]: krVD.MGaz(19), [krVD.YVpz(20)]: 0.42, [krVD.wqUz(21)]: 22 }, { [krVD.khgB(16)]: krVD.QPjA(22), [krVD.QTnB(18)]: krVD.oihA(23), [krVD.YVpz(20)]: 2.31, [krVD.wqUz(21)]: 30 }, { [krVD.khgB(16)]: krVD.khgB(24), [krVD.QTnB(18)]: krVD.UYsB(25), [krVD.YVpz(20)]: 0.081, [krVD.wqUz(21)]: 12 }, { [krVD.khgB(16)]: krVD.QTnB(26), [krVD.QTnB(18)]: krVD.MGaz(27), [krVD.YVpz(20)]: 0.26, [krVD.wqUz(21)]: 12 }, { [krVD.khgB(16)]: krVD.YVpz(28), [krVD.QTnB(18)]: krVD.wqUz(29), [krVD.YVpz(20)]: 0.94, [krVD.wqUz(21)]: 10 }, { [krVD.khgB(16)]: krVD.QPjA(30), [krVD.QTnB(18)]: krVD.oihA(31), [krVD.YVpz(20)]: 0.37, [krVD.wqUz(21)]: 9 }, { [krVD.khgB(16)]: krVD.khgB(32), [krVD.QTnB(18)]: krVD.UYsB(33), [krVD.YVpz(20)]: 0.0081, [krVD.wqUz(21)]: 5 }]; const wBqgc = Uzngc[krVD.QPjA(6)]((Qwhgc, sykgc) => Qwhgc + sykgc[krVD.wqUz(21)], (0x75bcd15 - 0O726746425)); const Mtbgc = krVD.QTnB(34), ovegc = krVD.MGaz(35), oPRgc = krVD.YVpz(36); const QQUgc = (kMLgc, MNOgc, gJFgc, IKIgc, cGzgc) => Array[krVD.wqUz(37)]({ [krVD.QPjA(38)]: MNOgc }, (EHCgc, Ebqhc) => kMLgc[Math[krVD.khgB(0)](gZhlc(gJFgc, IKIgc, cGzgc + Ebqhc) * kMLgc[krVD.QPjA(38)])])[krVD.oihA(39)](krVD.khgB(40)); function gdthc(AYjhc, canhc, wVdhc) { switch (AYjhc[krVD.khgB(16)]) { case krVD.UYsB(17): return krVD.UYsB(41) + QQUgc(Mtbgc, (0O334664274 - 0x37368B9), canhc, wVdhc, 20) + krVD.QTnB(42) + QQUgc(Mtbgc, (0x5E30A78 - 0O570605164), canhc, wVdhc, 30); case krVD.QPjA(22): return krVD.MGaz(43) + QQUgc(ovegc, (0O334664274 - 0x37368B9), canhc, wVdhc, 20) + krVD.QTnB(42) + QQUgc(ovegc, (0x5E30A78 - 0O570605164), canhc, wVdhc, 30); case krVD.khgB(24): return krVD.YVpz(44) + QQUgc(oPRgc, (0O334664274 - 0x37368B9), canhc, wVdhc, 20) + krVD.QTnB(42) + QQUgc(oPRgc, (0x5E30A78 - 0O570605164), canhc, wVdhc, 30); case krVD.QTnB(26): return krVD.wqUz(45) + (100000 + Math[krVD.khgB(0)](gZhlc(canhc, wVdhc, 20) * 9899999)); case krVD.YVpz(28): return krVD.QPjA(46) + QQUgc(Mtbgc, (0O334664274 - 0x37368B9), canhc, wVdhc, 20)[krVD.oihA(47)]() + krVD.QTnB(42) + QQUgc(Mtbgc, (0x5E30A78 - 0O570605164), canhc, wVdhc, 30)[krVD.oihA(47)](); case krVD.QPjA(30): return QQUgc(Mtbgc, (0x5E30A78 - 0O570605164), canhc, wVdhc, 20) + krVD.QTnB(42) + QQUgc(Mtbgc, (0x5E30A78 - 0O570605164), canhc, wVdhc, 30); default: return krVD.khgB(48) + QQUgc(ovegc, (0O334664274 - 0x37368B9), canhc, wVdhc, 20) + krVD.QTnB(42) + QQUgc(ovegc, (0x5E30A78 - 0O570605164), canhc, wVdhc, 30); } } function YWghc(sSXgc, UTahc) { let UnOhc = gZhlc(sSXgc, UTahc, 9) * wBqgc, wpRhc = Uzngc[(0x75bcd15 - 0O726746425)]; UvMf: for (const QkIhc of Uzngc) { var smLhc = krVD[krVD.khgB(8)](); while (smLhc < krVD[krVD.UYsB(9)]()) switch (smLhc) { case (0x75bcd15 - 0O726746425): smLhc = (UnOhc -= QkIhc[krVD.wqUz(21)]) <= (0x75bcd15 - 0O726746425) ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): smLhc = krVD[krVD.UYsB(9)](); { wpRhc = QkIhc; break UvMf; } break; } } let MhChc = UTahc - (0O57060516 - 0xbc614d); while (MhChc >= (0x75bcd15 - 0O726746425) && !wdsjc(sSXgc, MhChc)) MhChc--; const ojFhc = kUZic(sSXgc, (UTahc + (0O57060516 - 0xbc614d)) * siAlc) - kUZic(sSXgc, (MhChc + (0O57060516 - 0xbc614d)) * siAlc); const Iewhc = sSXgc * sOMkc + (UTahc + (0O57060516 - 0xbc614d)) * siAlc; return { [krVD.UYsB(49)]: sSXgc, [krVD.QTnB(50)]: UTahc, [krVD.MGaz(51)]: wpRhc, [krVD.YVpz(52)]: ojFhc, [krVD.wqUz(53)]: ojFhc / (wpRhc[krVD.YVpz(20)] * (0.995 + 0.01 * gZhlc(sSXgc, UTahc, 11))), [krVD.QPjA(54)]: gdthc(wpRhc, sSXgc, UTahc), [krVD.oihA(55)]: QQUgc(oPRgc, 10, sSXgc, UTahc, 40), [krVD.khgB(56)]: Qgxlc + Math[krVD.khgB(0)]((Iewhc - kcolc) / Mdrlc) }; } function kgzhc(MFAec) { const oHDec = Math[krVD.khgB(0)](MFAec / sOMkc); let ICuec = Math[krVD.UYsB(57)](UjDlc - (0O57060516 - 0xbc614d), Math[krVD.khgB(0)]((MFAec - oHDec * sOMkc) / siAlc) - (0O57060516 - 0xbc614d)); while (ICuec >= (0x75bcd15 - 0O726746425) && !wdsjc(oHDec, ICuec)) ICuec--; const kExec = ICuec >= (0x75bcd15 - 0O726746425) ? kUZic(oHDec, (ICuec + (0O57060516 - 0xbc614d)) * siAlc) : (0x75bcd15 - 0O726746425); return { [krVD.UYsB(49)]: oHDec, [krVD.QTnB(58)]: kExec, [krVD.MGaz(59)]: QMJkc + ImKjc(oHDec) + kExec, [krVD.YVpz(60)]: MFAec - oHDec * sOMkc }; } function Ezoec(gBrec) { const Awiec = Uzngc[krVD.wqUz(61)]((cylec, cSYec) => cylec[krVD.wqUz(21)] * ((0O57060516 - 0xbc614d) + 0.08 * Math[krVD.oihA(7)](gBrec / (3600 * ((0O334664274 - 0x37368B9) + cSYec)) + (15658734 ^ 0O73567354) * Math[krVD.YVpz(4)] * gZhlc(cSYec, (0x75bcd15 - 0O726746425), 99)))); const ETbfc = Awiec[krVD.QPjA(6)]((YOSec, AQVec) => YOSec + AQVec, (0x75bcd15 - 0O726746425)); return Awiec[krVD.wqUz(61)](ULMec => ULMec / ETbfc); } const wNPec = QIGec => krVD.QPjA(62) + Math[krVD.oihA(63)](QIGec)[krVD.khgB(64)](krVD.UYsB(65)); const sKJec = sexfc => sexfc >= 1e12 ? `${krVD.QPjA(62)}${(sexfc / 1e12)[krVD.MGaz(67)]((0O334664274 - 0x37368B9))}${krVD.QTnB(66)}` : sexfc >= 1e9 ? `${krVD.QPjA(62)}${(sexfc / 1e9)[krVD.MGaz(67)]((0O57060516 - 0xbc614d))}${krVD.YVpz(68)}` : sexfc >= 1e6 ? `${krVD.QPjA(62)}${(sexfc / 1e6)[krVD.MGaz(67)]((0O57060516 - 0xbc614d))}${krVD.wqUz(69)}` : wNPec(sexfc); const UfAfc = obrfc => obrfc >= 1e9 ? (obrfc / 1e9)[krVD.MGaz(67)]((15658734 ^ 0O73567354)) + krVD.YVpz(68) : obrfc >= 1e6 ? (obrfc / 1e6)[krVD.MGaz(67)]((15658734 ^ 0O73567354)) + krVD.wqUz(69) : Math[krVD.oihA(63)](obrfc)[krVD.khgB(64)](krVD.UYsB(65)); const Qcufc = (kYkfc, MZnfc) => { const gVefc = parseInt(kYkfc[krVD.QPjA(70)]((0O57060516 - 0xbc614d)), 16); return `${krVD.oihA(71)}${gVefc >> 16 & 255}${krVD.khgB(72)}${gVefc >> (0O347010110 & 0x463A71D) & 255}${krVD.khgB(72)}${gVefc & 255}${krVD.khgB(72)}${MZnfc}${krVD.UYsB(73)}`; }; const IWhfc = () => Date[krVD.QTnB(74)]() / 1000; const IqVfc = document[krVD.MGaz(75)](krVD.YVpz(76)), ksYfc = document[krVD.MGaz(75)](krVD.khgB(16)), EnPfc = ksYfc[krVD.wqUz(77)](krVD.QPjA(78)); let gpSfc = (0x75bcd15 - 0O726746425), AkJfc = (0x75bcd15 - 0O726746425); function cmMfc() { const whDfc = Math[krVD.UYsB(57)](devicePixelRatio || (0O57060516 - 0xbc614d), (15658734 ^ 0O73567354)); gpSfc = IqVfc[krVD.oihA(79)]; AkJfc = IqVfc[krVD.khgB(80)]; ksYfc[krVD.UYsB(81)] = Math[krVD.oihA(63)](gpSfc * whDfc); ksYfc[krVD.QTnB(82)] = Math[krVD.oihA(63)](AkJfc * whDfc); EnPfc[krVD.MGaz(83)](whDfc, (0x75bcd15 - 0O726746425), (0x75bcd15 - 0O726746425), whDfc, (0x75bcd15 - 0O726746425), (0x75bcd15 - 0O726746425)); } new ResizeObserver(cmMfc)[krVD.YVpz(84)](IqVfc); cmMfc(); let YiGfc = [], AIHcc = [], cKKcc = [], wFBcc = [], YGEcc = null; function sCvcc(UDycc) { const ozpcc = Math[krVD.khgB(0)](UDycc / sOMkc), QAscc = Math[krVD.khgB(0)]((UDycc - ozpcc * sOMkc) / siAlc) - (0O57060516 - 0xbc614d); const QUfdc = ozpcc * UjDlc + QAscc; var sWidc = krVD[krVD.khgB(8)](); while (sWidc < krVD[krVD.UYsB(9)]()) switch (sWidc) { case (0x75bcd15 - 0O726746425): sWidc = YGEcc === null || QUfdc - YGEcc > 600 ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): sWidc = krVD[krVD.UYsB(9)](); YGEcc = QUfdc - 600; break; }const MRZcc = []; var oTcdc = krVD[krVD.khgB(8)](); { let IOTcc; while (oTcdc < krVD[krVD.UYsB(9)]()) { switch (oTcdc) { case (0x75bcd15 - 0O726746425): oTcdc = krVD[krVD.MGaz(11)](); IOTcc = YGEcc + (0O57060516 - 0xbc614d); break; case (0O57060516 - 0xbc614d): oTcdc = IOTcc <= QUfdc ? krVD[krVD.wqUz(13)]() : krVD[krVD.UYsB(9)](); break; case (15658734 ^ 0O73567354): oTcdc = krVD[krVD.QPjA(14)](); { const kQWcc = Math[krVD.khgB(0)](IOTcc / UjDlc), ELNcc = IOTcc - kQWcc * UjDlc; var gNQcc = krVD[krVD.khgB(8)](); while (gNQcc < krVD[krVD.UYsB(9)]()) switch (gNQcc) { case (0x75bcd15 - 0O726746425): gNQcc = ELNcc === (0x75bcd15 - 0O726746425) && kQWcc > wRSkc ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): gNQcc = krVD[krVD.UYsB(9)](); MRZcc[krVD.wqUz(85)]({ [krVD.QPjA(86)]: !![], [krVD.oihA(87)]: `${krVD.khgB(88)}${sKJec(Iyjic(kQWcc - (0O57060516 - 0xbc614d)))}${krVD.UYsB(89)}` }); break; }var ghEdc = krVD[krVD.khgB(8)](); while (ghEdc < krVD[krVD.UYsB(9)]()) switch (ghEdc) { case (0x75bcd15 - 0O726746425): ghEdc = wdsjc(kQWcc, ELNcc) ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): ghEdc = krVD[krVD.UYsB(9)](); MRZcc[krVD.wqUz(85)](YWghc(kQWcc, ELNcc)); break; } } break; case (0O334664274 - 0x37368B9): oTcdc = krVD[krVD.MGaz(11)](); IOTcc++; break; } } } YGEcc = QUfdc; const IiHdc = MRZcc[krVD.QPjA(38)] > 40, ceydc = performance[krVD.QTnB(74)](); for (const EfBdc of MRZcc) { EfBdc[krVD.QTnB(90)] = IiHdc ? ceydc - 1e6 : ceydc; YiGfc[krVD.MGaz(91)](EfBdc); var Yasdc = krVD[krVD.khgB(8)](); while (Yasdc < krVD[krVD.UYsB(9)]()) switch (Yasdc) { case (0x75bcd15 - 0O726746425): Yasdc = !IiHdc && !EfBdc[krVD.QPjA(86)] ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): Yasdc = krVD[krVD.UYsB(9)](); sqWdc(EfBdc); break; } } YiGfc = YiGfc[krVD.QPjA(70)]((0x75bcd15 - 0O726746425), 80); } function Acvdc() { const UXldc = gpSfc < 760, wZodc = UXldc ? 10 : 18; const wtcec = UXldc ? { [krVD.YVpz(92)]: wZodc, [krVD.wqUz(93)]: 6, [krVD.wqUz(21)]: gpSfc - wZodc * (15658734 ^ 0O73567354), [krVD.QPjA(94)]: Math[krVD.oihA(63)](AkJfc * .56) - 10 } : { [krVD.YVpz(92)]: wZodc, [krVD.wqUz(93)]: 8, [krVD.wqUz(21)]: gpSfc * .56 - wZodc * 1.5, [krVD.QPjA(94)]: AkJfc - 16 }; const Yufec = UXldc ? { [krVD.YVpz(92)]: wZodc, [krVD.wqUz(93)]: wtcec[krVD.wqUz(93)] + wtcec[krVD.QPjA(94)] + 10, [krVD.wqUz(21)]: gpSfc - wZodc * (15658734 ^ 0O73567354), [krVD.QPjA(94)]: AkJfc - wtcec[krVD.QPjA(94)] - 22 } : { [krVD.YVpz(92)]: gpSfc * .56 + wZodc * .5, [krVD.wqUz(93)]: AkJfc * .1, [krVD.wqUz(21)]: gpSfc * .44 - wZodc * 1.5, [krVD.QPjA(94)]: AkJfc * .9 - (0O347010110 & 0x463A71D) }; return { [krVD.oihA(95)]: UXldc, [krVD.khgB(96)]: wtcec, [krVD.UYsB(97)]: Yufec }; } function sqWdc(UrZdc) { const { [krVD.UYsB(97)]: onQdc } = Acvdc(); AIHcc[krVD.wqUz(85)]({ [krVD.YVpz(92)]: onQdc[krVD.YVpz(92)] + 16 + Math[krVD.QTnB(98)]() * (onQdc[krVD.wqUz(21)] - 32), [krVD.wqUz(93)]: onQdc[krVD.wqUz(93)] - (Acvdc()[krVD.oihA(95)] ? (0x75bcd15 - 0O726746425) : 60), [krVD.MGaz(99)]: 40 + Math[krVD.QTnB(98)]() * 80, [krVD.QTnB(18)]: UrZdc[krVD.MGaz(51)][krVD.QTnB(18)], [krVD.YVpz(60)]: Math[krVD.YVpz(100)](1.5, Math[krVD.UYsB(57)]((0x9D8DE4 - 0O47306735), Math[krVD.wqUz(101)](UrZdc[krVD.YVpz(52)]) - (0O507646144 ^ 0x51F4C61))), [krVD.QPjA(102)]: UrZdc[krVD.YVpz(52)] > 2e9 ? UrZdc[krVD.MGaz(51)][krVD.khgB(16)] : krVD.khgB(40) }); } function QoTdc(kkKdc, MlNdc, oLOac) { EnPfc[krVD.oihA(103)] = krVD.khgB(104); EnPfc[krVD.UYsB(105)](kkKdc[krVD.YVpz(92)], kkKdc[krVD.wqUz(93)], kkKdc[krVD.wqUz(21)], kkKdc[krVD.QPjA(94)]); EnPfc[krVD.QTnB(106)] = krVD.MGaz(107); EnPfc[krVD.YVpz(108)](kkKdc[krVD.YVpz(92)] + .5, kkKdc[krVD.wqUz(93)] + .5, kkKdc[krVD.wqUz(21)] - (0O57060516 - 0xbc614d), kkKdc[krVD.QPjA(94)] - (0O57060516 - 0xbc614d)); EnPfc[krVD.oihA(103)] = krVD.wqUz(109); EnPfc[krVD.UYsB(105)](kkKdc[krVD.YVpz(92)], kkKdc[krVD.wqUz(93)], kkKdc[krVD.wqUz(21)], (0O334664274 - 0x37368B9)); const QMRac = kkKdc[krVD.wqUz(21)] < 420 ? 11 : kkKdc[krVD.wqUz(21)] < 620 ? 11.5 : 12.5; EnPfc[krVD.QPjA(110)] = `${QMRac}${krVD.oihA(111)}`; const kIIac = EnPfc[krVD.khgB(112)](krVD.UYsB(113))[krVD.UYsB(81)], MJLac = Math[krVD.khgB(0)]((kkKdc[krVD.wqUz(21)] - 24) / kIIac); const gFCac = MJLac >= 92 ? krVD.QTnB(114) : MJLac >= 64 ? krVD.MGaz(115) : krVD.YVpz(116); EnPfc[krVD.wqUz(117)](); EnPfc[krVD.QPjA(118)](); EnPfc[krVD.oihA(119)](kkKdc[krVD.YVpz(92)], kkKdc[krVD.wqUz(93)], kkKdc[krVD.wqUz(21)], kkKdc[krVD.QPjA(94)]); EnPfc[krVD.khgB(120)](); EnPfc[krVD.oihA(103)] = krVD.UYsB(121); EnPfc[krVD.QTnB(122)](gFCac === krVD.YVpz(116) ? krVD.MGaz(123) : krVD.YVpz(124), kkKdc[krVD.YVpz(92)] + 12, kkKdc[krVD.wqUz(93)] + 24); const IGFac = Math[krVD.oihA(63)](QMRac * 1.55); let cCwac = kkKdc[krVD.wqUz(93)] + 24 + IGFac * 1.5; var EDzac = krVD[krVD.khgB(8)](); { let EXmbc; wxPf: while (EDzac < krVD[krVD.UYsB(9)]()) { switch (EDzac) { case (0x75bcd15 - 0O726746425): EDzac = krVD[krVD.MGaz(11)](); EXmbc = (0x75bcd15 - 0O726746425); break; case (0O57060516 - 0xbc614d): EDzac = EXmbc < YiGfc[krVD.QPjA(38)] && cCwac < kkKdc[krVD.wqUz(93)] + kkKdc[krVD.QPjA(94)] - (1011010 - 0O3666474) ? krVD[krVD.wqUz(13)]() : krVD[krVD.UYsB(9)](); break; case (15658734 ^ 0O73567354): EDzac = krVD[krVD.QPjA(14)](); { const gZpbc = YiGfc[EXmbc]; EnPfc[krVD.wqUz(125)] = Math[krVD.YVpz(100)](.15, (0O57060516 - 0xbc614d) - EXmbc / ((kkKdc[krVD.QPjA(94)] / IGFac) * .9)); var AUgbc = krVD[krVD.khgB(8)](); while (AUgbc < krVD[krVD.UYsB(9)]()) switch (AUgbc) { case (0x75bcd15 - 0O726746425): AUgbc = gZpbc[krVD.QPjA(86)] ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): AUgbc = krVD[krVD.UYsB(9)](); { EnPfc[krVD.oihA(103)] = krVD.MGaz(27); EnPfc[krVD.QTnB(122)](gFCac === krVD.YVpz(116) ? `${krVD.QPjA(126)}${gZpbc[krVD.oihA(87)][krVD.oihA(127)](krVD.khgB(128))[(0O57060516 - 0xbc614d)]}` : gZpbc[krVD.oihA(87)], kkKdc[krVD.YVpz(92)] + 12, cCwac); continue wxPf; } break; }const cWjbc = gFCac === krVD.QTnB(114) ? `${String(gZpbc[krVD.khgB(56)])[krVD.MGaz(131)](9)}${krVD.UYsB(129)}${gZpbc[krVD.oihA(55)]}${krVD.UYsB(129)}${gZpbc[krVD.QPjA(54)][krVD.YVpz(132)](15)}${krVD.QTnB(130)}` : gFCac === krVD.MGaz(115) ? `${String(gZpbc[krVD.khgB(56)])[krVD.MGaz(131)](9)}${krVD.UYsB(129)}${gZpbc[krVD.QPjA(54)][krVD.YVpz(132)](15)}${krVD.QTnB(130)}` : `${gZpbc[krVD.MGaz(51)][krVD.khgB(16)][krVD.YVpz(132)]((0O507646144 ^ 0x51F4C61))}${krVD.khgB(40)}${gZpbc[krVD.QPjA(54)][krVD.YVpz(132)](15)}${krVD.wqUz(133)}`; const wRabc = `${krVD.QPjA(134)}${wNPec(gZpbc[krVD.YVpz(52)])}`, YSdbc = gFCac === krVD.YVpz(116) ? krVD.khgB(40) : `${krVD.UYsB(129)}${UfAfc(gZpbc[krVD.wqUz(53)])}${krVD.wqUz(133)}${gZpbc[krVD.MGaz(51)][krVD.khgB(16)]}`; const sOUac = Math[krVD.khgB(0)]((MlNdc - gZpbc[krVD.QTnB(90)]) / 9); EnPfc[krVD.oihA(103)] = EXmbc === (0x75bcd15 - 0O726746425) ? krVD.oihA(135) : krVD.khgB(136); var UPXac = krVD[krVD.khgB(8)](); while (UPXac < krVD[krVD.UYsB(9)]()) switch (UPXac) { case (0x75bcd15 - 0O726746425): UPXac = gFCac === krVD.YVpz(116) ? krVD[krVD.MGaz(11)]() : krVD[krVD.wqUz(13)](); break; case (0O57060516 - 0xbc614d): UPXac = krVD[krVD.UYsB(9)](); { EnPfc[krVD.oihA(103)] = gZpbc[krVD.MGaz(51)][krVD.QTnB(18)]; EnPfc[krVD.QTnB(122)](cWjbc[krVD.QPjA(70)]((0x75bcd15 - 0O726746425), Math[krVD.UYsB(57)]((0O507646144 ^ 0x51F4C61), sOUac)), kkKdc[krVD.YVpz(92)] + 12, cCwac); EnPfc[krVD.oihA(103)] = krVD.khgB(136); EnPfc[krVD.QTnB(122)](cWjbc[krVD.QPjA(70)]((0O507646144 ^ 0x51F4C61), sOUac), kkKdc[krVD.YVpz(92)] + 12 + kIIac * (0O507646144 ^ 0x51F4C61), cCwac); } break; case (15658734 ^ 0O73567354): UPXac = krVD[krVD.UYsB(9)](); EnPfc[krVD.QTnB(122)](cWjbc[krVD.QPjA(70)]((0x75bcd15 - 0O726746425), sOUac), kkKdc[krVD.YVpz(92)] + 12, cCwac); break; }var UjLbc = krVD[krVD.khgB(8)](); while (UjLbc < krVD[krVD.UYsB(9)]()) switch (UjLbc) { case (0x75bcd15 - 0O726746425): UjLbc = sOUac > cWjbc[krVD.QPjA(38)] ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): UjLbc = krVD[krVD.UYsB(9)](); { const wlObc = kkKdc[krVD.YVpz(92)] + 12 + kIIac * cWjbc[krVD.QPjA(38)]; EnPfc[krVD.oihA(103)] = krVD.UYsB(137); EnPfc[krVD.QTnB(122)](wRabc[krVD.QPjA(70)]((0x75bcd15 - 0O726746425), sOUac - cWjbc[krVD.QPjA(38)]), wlObc, cCwac); var QgFbc = krVD[krVD.khgB(8)](); while (QgFbc < krVD[krVD.UYsB(9)]()) switch (QgFbc) { case (0x75bcd15 - 0O726746425): QgFbc = YSdbc && sOUac > cWjbc[krVD.QPjA(38)] + wRabc[krVD.QPjA(38)] ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): QgFbc = krVD[krVD.UYsB(9)](); { EnPfc[krVD.oihA(103)] = gZpbc[krVD.MGaz(51)][krVD.QTnB(18)]; EnPfc[krVD.QTnB(122)](YSdbc[krVD.QPjA(70)]((0x75bcd15 - 0O726746425), sOUac - cWjbc[krVD.QPjA(38)] - wRabc[krVD.QPjA(38)]), wlObc + kIIac * wRabc[krVD.QPjA(38)], cCwac); } break; } } break; } } break; case (0O334664274 - 0x37368B9): EDzac = krVD[krVD.MGaz(11)](); EXmbc++, cCwac += IGFac; break; } } } EnPfc[krVD.QTnB(138)](); EnPfc[krVD.wqUz(125)] = (0O57060516 - 0xbc614d); } function siIbc(Mdzbc, ofCbc, Iatbc, kcwbc, kwjcc) { const Mxmcc = Mdzbc[krVD.wqUz(93)] + Mdzbc[krVD.QPjA(94)], gtdcc = .14 + .76 * Math[krVD.UYsB(57)]((0O57060516 - 0xbc614d), kcwbc / kwjcc), Iugcc = Mxmcc - Mdzbc[krVD.QPjA(94)] * gtdcc; EnPfc[krVD.oihA(103)] = krVD.MGaz(139); EnPfc[krVD.UYsB(105)](Mdzbc[krVD.YVpz(92)], Mdzbc[krVD.wqUz(93)], Mdzbc[krVD.wqUz(21)], Mdzbc[krVD.QPjA(94)]); EnPfc[krVD.wqUz(117)](); EnPfc[krVD.QPjA(118)](); EnPfc[krVD.YVpz(140)](Mdzbc[krVD.YVpz(92)], Mxmcc); var cqXbc = krVD[krVD.khgB(8)](); { let Eracc; while (cqXbc < krVD[krVD.UYsB(9)]()) { switch (cqXbc) { case (0x75bcd15 - 0O726746425): cqXbc = krVD[krVD.MGaz(11)](); Eracc = (0x75bcd15 - 0O726746425); break; case (0O57060516 - 0xbc614d): cqXbc = Eracc <= Mdzbc[krVD.wqUz(21)] ? krVD[krVD.wqUz(13)]() : krVD[krVD.UYsB(9)](); break; case (15658734 ^ 0O73567354): cqXbc = krVD[krVD.QPjA(14)](); EnPfc[krVD.wqUz(141)](Mdzbc[krVD.YVpz(92)] + Eracc, Iugcc + Math[krVD.oihA(7)](Eracc * .025 + ofCbc * .0025) * (0O507646144 ^ 0x51F4C61) + Math[krVD.oihA(7)](Eracc * .07 - ofCbc * .004) * 2.5); break; case (0O334664274 - 0x37368B9): cqXbc = krVD[krVD.MGaz(11)](); Eracc += (1011010 - 0O3666474); break; } } } EnPfc[krVD.wqUz(141)](Mdzbc[krVD.YVpz(92)] + Mdzbc[krVD.wqUz(21)], Mxmcc); EnPfc[krVD.QPjA(142)](); EnPfc[krVD.khgB(120)](); const YmRbc = 13, AoUbc = (Mxmcc - Iugcc + 10) / YmRbc; var cOVYb = krVD[krVD.khgB(8)](); { let EPYYb; while (cOVYb < krVD[krVD.UYsB(9)]()) { switch (cOVYb) { case (0x75bcd15 - 0O726746425): cOVYb = krVD[krVD.MGaz(11)](); EPYYb = (0x75bcd15 - 0O726746425); break; case (0O57060516 - 0xbc614d): cOVYb = EPYYb < YmRbc + (0O57060516 - 0xbc614d) ? krVD[krVD.wqUz(13)]() : krVD[krVD.UYsB(9)](); break; case (15658734 ^ 0O73567354): cOVYb = krVD[krVD.QPjA(14)](); { EnPfc[krVD.oihA(103)] = EPYYb % (15658734 ^ 0O73567354) ? krVD.oihA(143) : krVD.khgB(144); EnPfc[krVD.QPjA(118)](); const YKPYb = Iugcc - 10 + EPYYb * AoUbc; EnPfc[krVD.YVpz(140)](Mdzbc[krVD.YVpz(92)], YKPYb); var AMSYb = krVD[krVD.khgB(8)](); { let UHJYb; while (AMSYb < krVD[krVD.UYsB(9)]()) { switch (AMSYb) { case (0x75bcd15 - 0O726746425): AMSYb = krVD[krVD.MGaz(11)](); UHJYb = (0x75bcd15 - 0O726746425); break; case (0O57060516 - 0xbc614d): AMSYb = UHJYb <= Mdzbc[krVD.wqUz(21)] ? krVD[krVD.wqUz(13)]() : krVD[krVD.UYsB(9)](); break; case (15658734 ^ 0O73567354): AMSYb = krVD[krVD.QPjA(14)](); EnPfc[krVD.wqUz(141)](Mdzbc[krVD.YVpz(92)] + UHJYb, YKPYb + Math[krVD.oihA(7)](UHJYb * .02 + ofCbc * .002 + EPYYb * .25) * (0x5E30A78 - 0O570605164)); break; case (0O334664274 - 0x37368B9): AMSYb = krVD[krVD.MGaz(11)](); UHJYb += (0O347010110 & 0x463A71D); break; } } } EnPfc[krVD.wqUz(141)](Mdzbc[krVD.YVpz(92)] + Mdzbc[krVD.wqUz(21)], YKPYb + AoUbc + (0O347010110 & 0x463A71D)); EnPfc[krVD.wqUz(141)](Mdzbc[krVD.YVpz(92)], YKPYb + AoUbc + (0O347010110 & 0x463A71D)); EnPfc[krVD.UYsB(145)](); } break; case (0O334664274 - 0x37368B9): cOVYb = krVD[krVD.MGaz(11)](); EPYYb++; break; } } } const wJMYb = Math[krVD.UYsB(57)](Mdzbc[krVD.wqUz(21)] * .42, 260), QEDYb = Math[krVD.UYsB(57)]((Mxmcc - Iugcc) * .54, 200); EnPfc[krVD.oihA(103)] = krVD.QTnB(146); EnPfc[krVD.UYsB(105)](Mdzbc[krVD.YVpz(92)], Iugcc - 10, wJMYb, QEDYb + 10); EnPfc[krVD.oihA(103)] = krVD.MGaz(147); EnPfc[krVD.QPjA(110)] = krVD.YVpz(148); var sGGYb = krVD[krVD.khgB(8)](); { let sauZb; while (sGGYb < krVD[krVD.UYsB(9)]()) { switch (sGGYb) { case (0x75bcd15 - 0O726746425): sGGYb = krVD[krVD.MGaz(11)](); sauZb = (0x75bcd15 - 0O726746425); break; case (0O57060516 - 0xbc614d): sGGYb = sauZb < (0O507646144 ^ 0x51F4C61) ? krVD[krVD.wqUz(13)]() : krVD[krVD.UYsB(9)](); break; case (15658734 ^ 0O73567354): sGGYb = krVD[krVD.QPjA(14)](); var UbxZb = krVD[krVD.khgB(8)](); { let oXnZb; while (UbxZb < krVD[krVD.UYsB(9)]()) { switch (UbxZb) { case (0x75bcd15 - 0O726746425): UbxZb = krVD[krVD.MGaz(11)](); oXnZb = (0x75bcd15 - 0O726746425); break; case (0O57060516 - 0xbc614d): UbxZb = oXnZb < (1011010 - 0O3666474) ? krVD[krVD.wqUz(13)]() : krVD[krVD.UYsB(9)](); break; case (15658734 ^ 0O73567354): UbxZb = krVD[krVD.QPjA(14)](); { const QYqZb = Mdzbc[krVD.YVpz(92)] + 14 + oXnZb * (wJMYb - 28) / (0O507646144 ^ 0x51F4C61) + (sauZb % (15658734 ^ 0O73567354) ? (wJMYb - 28) / 10 : (0x75bcd15 - 0O726746425)), kUhZb = Iugcc + (0O347010110 & 0x463A71D) + sauZb * (QEDYb - 18) / 4.4; var MVkZb = krVD[krVD.khgB(8)](); while (MVkZb < krVD[krVD.UYsB(9)]()) switch (MVkZb) { case (0x75bcd15 - 0O726746425): MVkZb = QYqZb < Mdzbc[krVD.YVpz(92)] + wJMYb - (0O347010110 & 0x463A71D) && kUhZb < Iugcc - 10 + QEDYb ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): MVkZb = krVD[krVD.UYsB(9)](); EnPfc[krVD.QTnB(122)](krVD.wqUz(149), QYqZb - (0O507646144 ^ 0x51F4C61), kUhZb + (0x5E30A78 - 0O570605164)); break; } } break; case (0O334664274 - 0x37368B9): UbxZb = krVD[krVD.MGaz(11)](); oXnZb++; break; } } } break; case (0O334664274 - 0x37368B9): sGGYb = krVD[krVD.MGaz(11)](); sauZb++; break; } } } EnPfc[krVD.QTnB(138)](); EnPfc[krVD.QTnB(106)] = krVD.QPjA(150); EnPfc[krVD.oihA(151)] = (15658734 ^ 0O73567354); EnPfc[krVD.YVpz(108)](Mdzbc[krVD.YVpz(92)] + .5, Mdzbc[krVD.wqUz(93)] + .5, Mdzbc[krVD.wqUz(21)] - (0O57060516 - 0xbc614d), Mdzbc[krVD.QPjA(94)] - (0O57060516 - 0xbc614d)); EnPfc[krVD.khgB(152)] = krVD.UYsB(153); EnPfc[krVD.oihA(103)] = krVD.oihA(135); EnPfc[krVD.QPjA(110)] = `${krVD.QTnB(154)}${Mdzbc[krVD.wqUz(21)] < 360 ? 19 : 24}${krVD.MGaz(155)}`; EnPfc[krVD.QTnB(122)](`${krVD.QPjA(134)}${sKJec(kcwbc)}`, Mdzbc[krVD.YVpz(92)] + Mdzbc[krVD.wqUz(21)] - 12, Mdzbc[krVD.wqUz(93)] + 32); EnPfc[krVD.oihA(103)] = krVD.YVpz(156); EnPfc[krVD.QPjA(110)] = krVD.wqUz(157); EnPfc[krVD.QTnB(122)](krVD.QPjA(158), Mdzbc[krVD.YVpz(92)] + Mdzbc[krVD.wqUz(21)] - 12, Mdzbc[krVD.wqUz(93)] + 50); EnPfc[krVD.khgB(152)] = krVD.oihA(159); EnPfc[krVD.khgB(160)] = krVD.UYsB(161); AIHcc = AIHcc[krVD.QTnB(162)](gRbZb => { gRbZb[krVD.MGaz(99)] += 760 * Iatbc; gRbZb[krVD.wqUz(93)] += gRbZb[krVD.MGaz(99)] * Iatbc; EnPfc[krVD.QTnB(106)] = Qcufc(gRbZb[krVD.QTnB(18)], .5); EnPfc[krVD.oihA(151)] = gRbZb[krVD.YVpz(60)]; EnPfc[krVD.QPjA(118)](); EnPfc[krVD.YVpz(140)](gRbZb[krVD.YVpz(92)], gRbZb[krVD.wqUz(93)] - gRbZb[krVD.MGaz(99)] * .06); EnPfc[krVD.wqUz(141)](gRbZb[krVD.YVpz(92)], gRbZb[krVD.wqUz(93)]); EnPfc[krVD.MGaz(163)](); const ISeZb = EnPfc[krVD.YVpz(164)](gRbZb[krVD.YVpz(92)], gRbZb[krVD.wqUz(93)], (0x75bcd15 - 0O726746425), gRbZb[krVD.YVpz(92)], gRbZb[krVD.wqUz(93)], gRbZb[krVD.YVpz(60)] * (0O334664274 - 0x37368B9)); ISeZb[krVD.wqUz(165)]((0x75bcd15 - 0O726746425), Qcufc(gRbZb[krVD.QTnB(18)], (0O57060516 - 0xbc614d))); ISeZb[krVD.wqUz(165)]((0O57060516 - 0xbc614d), Qcufc(gRbZb[krVD.QTnB(18)], (0x75bcd15 - 0O726746425))); EnPfc[krVD.oihA(103)] = ISeZb; EnPfc[krVD.QPjA(118)](); EnPfc[krVD.QPjA(166)](gRbZb[krVD.YVpz(92)], gRbZb[krVD.wqUz(93)], gRbZb[krVD.YVpz(60)] * (0O334664274 - 0x37368B9), (0x75bcd15 - 0O726746425), (0x9D8DE4 - 0O47306735)); EnPfc[krVD.UYsB(145)](); var ImSZb = krVD[krVD.khgB(8)](); while (ImSZb < krVD[krVD.UYsB(9)]()) switch (ImSZb) { case (0x75bcd15 - 0O726746425): ImSZb = gRbZb[krVD.QPjA(102)] ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): ImSZb = krVD[krVD.UYsB(9)](); { EnPfc[krVD.oihA(103)] = gRbZb[krVD.QTnB(18)]; EnPfc[krVD.QPjA(110)] = krVD.wqUz(157); EnPfc[krVD.QTnB(122)](gRbZb[krVD.QPjA(102)], gRbZb[krVD.YVpz(92)] + (0O347010110 & 0x463A71D), gRbZb[krVD.wqUz(93)]); } break; }var koVZb = krVD[krVD.khgB(8)](); while (koVZb < krVD[krVD.UYsB(9)]()) switch (koVZb) { case (0x75bcd15 - 0O726746425): koVZb = gRbZb[krVD.wqUz(93)] >= Iugcc ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): koVZb = krVD[krVD.UYsB(9)](); { cKKcc[krVD.wqUz(85)]({ [krVD.YVpz(92)]: gRbZb[krVD.YVpz(92)], [krVD.wqUz(93)]: Iugcc, [krVD.MGaz(43)]: 0, [krVD.QTnB(18)]: gRbZb[krVD.QTnB(18)] }); var EjMZb = krVD[krVD.khgB(8)](); { let glPZb; while (EjMZb < krVD[krVD.UYsB(9)]()) { switch (EjMZb) { case (0x75bcd15 - 0O726746425): EjMZb = krVD[krVD.MGaz(11)](); glPZb = (0x75bcd15 - 0O726746425); break; case (0O57060516 - 0xbc614d): EjMZb = glPZb < (0O334664274 - 0x37368B9) ? krVD[krVD.wqUz(13)]() : krVD[krVD.UYsB(9)](); break; case (15658734 ^ 0O73567354): EjMZb = krVD[krVD.QPjA(14)](); wFBcc[krVD.wqUz(85)]({ [krVD.YVpz(92)]: gRbZb[krVD.YVpz(92)], [krVD.wqUz(93)]: Iugcc, [krVD.oihA(167)]: Math[krVD.QTnB(98)]() * 140 - 70, [krVD.MGaz(99)]: -50 - Math[krVD.QTnB(98)]() * 100, [krVD.QTnB(18)]: gRbZb[krVD.QTnB(18)], [krVD.khgB(168)]: 1 }); break; case (0O334664274 - 0x37368B9): EjMZb = krVD[krVD.MGaz(11)](); glPZb++; break; } } } return (NaN === NaN); } break; }return !![]; }); cKKcc = cKKcc[krVD.QTnB(162)](AgGZb => { AgGZb[krVD.MGaz(43)] += Iatbc * 60; EnPfc[krVD.QTnB(106)] = Qcufc(AgGZb[krVD.QTnB(18)], (0O57060516 - 0xbc614d) - AgGZb[krVD.MGaz(43)] / 36); EnPfc[krVD.oihA(151)] = 1.5; EnPfc[krVD.QPjA(118)](); EnPfc[krVD.UYsB(169)](AgGZb[krVD.YVpz(92)], AgGZb[krVD.wqUz(93)], AgGZb[krVD.MGaz(43)], AgGZb[krVD.MGaz(43)] * .28, (0x75bcd15 - 0O726746425), (0x75bcd15 - 0O726746425), (0x9D8DE4 - 0O47306735)); EnPfc[krVD.MGaz(163)](); return AgGZb[krVD.MGaz(43)] < 36; }); wFBcc = wFBcc[krVD.QTnB(162)](ciJZb => { ciJZb[krVD.MGaz(99)] += 500 * Iatbc; ciJZb[krVD.YVpz(92)] += ciJZb[krVD.oihA(167)] * Iatbc; ciJZb[krVD.wqUz(93)] += ciJZb[krVD.MGaz(99)] * Iatbc; ciJZb[krVD.khgB(168)] -= Iatbc * 1.6; EnPfc[krVD.oihA(103)] = Qcufc(ciJZb[krVD.QTnB(18)], Math[krVD.YVpz(100)]((0x75bcd15 - 0O726746425), ciJZb[krVD.khgB(168)])); EnPfc[krVD.UYsB(105)](ciJZb[krVD.YVpz(92)], ciJZb[krVD.wqUz(93)], (15658734 ^ 0O73567354), (15658734 ^ 0O73567354)); return ciJZb[krVD.khgB(168)] > (0x75bcd15 - 0O726746425); }); EnPfc[krVD.khgB(160)] = krVD.QTnB(170); } const wdAZb = document[krVD.MGaz(75)](krVD.MGaz(171)); Uzngc[krVD.MGaz(3)](YeDZb => { const Yyqac = document[krVD.YVpz(172)](krVD.wqUz(173)); Yyqac[krVD.QPjA(174)] = krVD.oihA(175); Yyqac[krVD.khgB(176)] = `${krVD.UYsB(177)}${YeDZb[krVD.QTnB(18)]}${krVD.QTnB(178)}${YeDZb[krVD.khgB(16)]}${krVD.MGaz(179)}`; wdAZb[krVD.YVpz(180)](Yyqac); YeDZb[krVD.wqUz(181)] = Yyqac[krVD.QPjA(182)](krVD.oihA(183)); }); function AAtac(Uvkac) { document[krVD.MGaz(75)](krVD.MGaz(59))[krVD.khgB(176)] = `${krVD.khgB(184)}${wNPec(Uvkac[krVD.MGaz(59)])[krVD.QPjA(70)]((0O57060516 - 0xbc614d))}`; const wxnac = Ezoec(Uvkac[krVD.UYsB(49)] * sOMkc + Uvkac[krVD.YVpz(60)]); Uzngc[krVD.MGaz(3)]((Qseac, suhac) => { Qseac[krVD.wqUz(181)][krVD.UYsB(185)] = `${(wxnac[suhac] * 100)[krVD.MGaz(67)]((0O57060516 - 0xbc614d))}${krVD.QTnB(186)}${sKJec(Uvkac[krVD.MGaz(59)] * wxnac[suhac])}`; }); const MpYZb = sOMkc - Uvkac[krVD.YVpz(60)], orbac = String(Math[krVD.khgB(0)](MpYZb / 3600))[krVD.MGaz(131)]((15658734 ^ 0O73567354), krVD.UYsB(113)), QQcXb = String(Math[krVD.khgB(0)](MpYZb % 3600 / 60))[krVD.MGaz(131)]((15658734 ^ 0O73567354), krVD.UYsB(113)); document[krVD.MGaz(75)](krVD.MGaz(187))[krVD.khgB(176)] = `${krVD.YVpz(188)}${sKJec(Uvkac[krVD.QTnB(58)])}${krVD.wqUz(189)}${sKJec(Iyjic(Uvkac[krVD.UYsB(49)]) / YqUhc(Uvkac[krVD.UYsB(49)], sOMkc) * oDsic(Uvkac[krVD.UYsB(49)], Uvkac[krVD.YVpz(60)]))}${krVD.QPjA(190)}${orbac}${krVD.oihA(191)}${QQcXb}${krVD.khgB(192)}`; } let sSfXb = performance[krVD.QTnB(74)](), MNWWb = (0x75bcd15 - 0O726746425); function oPZWb(IKQWb) { const kMTWb = Math[krVD.UYsB(57)](.05, (IKQWb - sSfXb) / 1000); sSfXb = IKQWb; const EHKWb = IWhfc(); sCvcc(EHKWb); const gJNWb = kgzhc(EHKWb); EnPfc[krVD.UYsB(193)]((0x75bcd15 - 0O726746425), (0x75bcd15 - 0O726746425), gpSfc, AkJfc); const gdBXb = Acvdc(); QoTdc(gdBXb[krVD.khgB(96)], IKQWb, gdBXb[krVD.oihA(95)]); siIbc(gdBXb[krVD.UYsB(97)], IKQWb, kMTWb, gJNWb[krVD.QTnB(58)], Iyjic(gJNWb[krVD.UYsB(49)])); var IeEXb = krVD[krVD.khgB(8)](); while (IeEXb < krVD[krVD.UYsB(9)]()) switch (IeEXb) { case (0x75bcd15 - 0O726746425): IeEXb = IKQWb - MNWWb > 100 ? krVD[krVD.MGaz(11)]() : krVD[krVD.UYsB(9)](); break; case (0O57060516 - 0xbc614d): IeEXb = krVD[krVD.UYsB(9)](); { AAtac(gJNWb); MNWWb = IKQWb; } break; }requestAnimationFrame(oPZWb); } requestAnimationFrame(oPZWb);
+  </script>
+</body>
+
+</html>
