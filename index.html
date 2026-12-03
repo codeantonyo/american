@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Liquidity Pool Terminal</title>
+<style>
+  :root { --navy:#071433; --navy2:#0b1f4d; --red:#bf0a30; --red2:#ff3355; --white:#f4f6fb; --gold:#d4af37; --muted:rgba(244,246,251,.6); --line:rgba(244,246,251,.14); }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { height:100%; }
+  body { min-height:100dvh; height:100dvh; display:flex; flex-direction:column; overflow:hidden; color:var(--white); font-family:"Segoe UI",system-ui,sans-serif;
+    background:
+      radial-gradient(1200px 700px at 80% -10%, rgba(191,10,48,.25), transparent 60%),
+      radial-gradient(900px 600px at 0% 110%, rgba(60,120,255,.22), transparent 60%),
+      var(--navy); }
+  header { position:relative; flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px;
+    padding:max(14px, env(safe-area-inset-top)) 18px 18px; }
+  header::after { content:""; position:absolute; left:0; right:0; bottom:0; height:6px; background:repeating-linear-gradient(90deg, var(--red) 0 40px, var(--white) 40px 80px); opacity:.9; }
+  .brand { display:flex; align-items:center; gap:12px; min-width:0; }
+  .canton { width:54px; height:38px; border-radius:6px; background:var(--navy2); box-shadow:inset 0 0 0 1px var(--line); display:grid; grid-template-columns:repeat(5,1fr); place-items:center; font-size:8px; padding:3px; flex:none; }
+  h1 { font-family:Georgia,"Times New Roman",serif; font-size:clamp(17px, 3.2vw, 26px); letter-spacing:.06em; white-space:nowrap; }
+  h1 span { color:var(--red2); }
+  .tag { font-size:clamp(9px, 1.6vw, 11px); font-weight:800; letter-spacing:.26em; color:var(--gold); margin-top:3px; }
+  .total { text-align:right; margin-left:auto; }
+  .total .k { font-size:11px; font-weight:800; letter-spacing:.24em; color:var(--muted); }
+  .total .v { font-family:Georgia,serif; font-size:clamp(20px, 4.6vw, 34px); font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .total .v b { color:var(--gold); font-weight:700; }
+  main { position:relative; flex:1; min-height:0; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  footer { flex:none; padding:10px 18px max(10px, env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:8px;
+    background:linear-gradient(0deg, rgba(5,11,31,.95), rgba(5,11,31,.6)); border-top:1px solid var(--line); }
+  .assets { display:flex; gap:8px; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+  .assets::-webkit-scrollbar { display:none; }
+  .chip { flex:none; display:flex; align-items:center; gap:7px; padding:5px 10px; border-radius:999px; background:rgba(244,246,251,.06); box-shadow:inset 0 0 0 1px var(--line); font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .chip i { width:9px; height:9px; border-radius:50%; }
+  .chip small { color:var(--muted); font-weight:600; }
+  .row { display:flex; gap:6px 14px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+  .day { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .day b { color:#fff; }
+  .sim { font-size:10.5px; letter-spacing:.18em; font-weight:800; color:rgba(244,246,251,.62); }
+  @media (max-width:560px) { .canton { display:none; } header { padding-bottom:16px; } .total { margin-left:0; text-align:left; width:100%; } .day { font-size:12px; } }
+</style></head>
+<body>
+<header>
+  <div class="brand">
+    <div class="canton">★★★★★★★★★★</div>
+    <div><h1>GLOBAL <span>LIQUIDITY</span> POOL</h1><div class="tag">★ ONE NATION · ONE LEDGER ★</div></div>
+  </div>
+  <div class="total"><div class="k">TOTAL POOL LIQUIDITY</div><div class="v" id="total">$0</div></div>
+</header>
+<main id="main"><canvas id="c"></canvas></main>
+<footer>
+  <div class="assets" id="assets"></div>
+  <div class="row"><div class="day" id="day"></div><span class="sim">SIMULATED DATA · RESEARCH PROTOTYPE</span></div>
+</footer>
+<script>
+/*
+ * Every number is a pure function of the UTC clock and a fixed seed, so every browser and device
+ * shows the same figures at the same moment (no network, no storage).
+ *  - The pool holds $780B at 2026-12-03 00:00 UTC, so it reads about $1.2T that morning.
+ *  - Each UTC day gathers a seeded random amount between $500B and $2T.
+ *  - Inside a day the pace drifts in slow seeded waves (closed-form integral, no stepping).
+ *  - Transfers: the day is cut into 0.1 s slots; a seeded 34% of slots carry a transfer worth exactly
+ *    the flow since the previous transfer, so the lines always add up to the counter.
+ */
+const ANCHOR_DAY = Math.floor(Date.UTC(2026, 11, 3) / 86400000);
+const BASE_USD = 7.8e11, DAY = 86400, SLOT = 0.1, SLOTS = DAY / SLOT, P_TX = 0.34;
+const LEDGER0 = 62104118, LEDGER_AT = Date.UTC(2026, 11, 3) / 1000, LEDGER_SECS = 5.2;
+
+/* Seeded random in [0,1) from three integers (stable across browsers). */
+function rnd(a, b, c) {
+  let h = Math.imul(a | 0, 0x9e3779b1) ^ Math.imul(b | 0, 0x85ebca77) ^ Math.imul(c | 0, 0xc2b2ae3d);
+  h ^= h >>> 16; h = Math.imul(h, 0x7feb352d); h ^= h >>> 15; h = Math.imul(h, 0x846ca68b); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+const dayTarget = (d) => 5e11 + 1.5e12 * rnd(d, 0, 1);
+const WAVES = [[0.32, 1900], [0.18, 377], [0.09, 83]];
+/* ∫0..s of the day's pace (1 + Σ a·sin(t/p + φ)); pace stays above 0.4. */
+function paceInt(d, s) {
+  let v = s;
+  WAVES.forEach(([a, p], i) => { const ph = 2 * Math.PI * rnd(d, 0, 2 + i); v += a * p * (Math.cos(ph) - Math.cos(s / p + ph)); });
+  return v;
+}
+const pace = (d, s) => 1 + WAVES.reduce((v, [a, p], i) => v + a * Math.sin(s / p + 2 * Math.PI * rnd(d, 0, 2 + i)), 0);
+const gathered = (d, s) => dayTarget(d) * paceInt(d, s) / paceInt(d, DAY);
+const dayCache = new Map();
+function before(d) { // total gathered on all days from the anchor up to (not including) day d
+  if (dayCache.has(d)) return dayCache.get(d);
+  let v = 0; for (let x = ANCHOR_DAY; x < d; x++) v += dayTarget(x);
+  dayCache.set(d, v); return v;
+}
+const hasTx = (d, k) => rnd(d, k, 7) < P_TX;
+
+/* Coins: address styles per chain, price, weight in the flow. */
+const A = [
+  { c: "XLM", col: "#f4f6fb", px: 0.42, w: 22 }, { c: "XRP", col: "#3c78ff", px: 2.31, w: 30 },
+  { c: "XDC", col: "#ff3355", px: 0.081, w: 12 }, { c: "HBAR", col: "#d4af37", px: 0.26, w: 12 },
+  { c: "ADA", col: "#7fb0ff", px: 0.94, w: 10 }, { c: "ALGO", col: "#ff8a9e", px: 0.37, w: 9 },
+  { c: "XVG", col: "#b9c8ff", px: 0.0081, w: 5 },
+];
+const WSUM = A.reduce((s, a) => s + a.w, 0);
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz", HEX = "0123456789abcdef";
+const str = (set, n, d, k, salt) => Array.from({ length: n }, (_, i) => set[Math.floor(rnd(d, k, salt + i) * set.length)]).join("");
+function address(a, d, k) {
+  switch (a.c) {
+    case "XLM": return "G" + str(B32, 3, d, k, 20) + "…" + str(B32, 4, d, k, 30);
+    case "XRP": return "r" + str(B58, 3, d, k, 20) + "…" + str(B58, 4, d, k, 30);
+    case "XDC": return "xdc" + str(HEX, 3, d, k, 20) + "…" + str(HEX, 4, d, k, 30);
+    case "HBAR": return "0.0." + (100000 + Math.floor(rnd(d, k, 20) * 9899999));
+    case "ADA": return "addr1q" + str(B32, 3, d, k, 20).toLowerCase() + "…" + str(B32, 4, d, k, 30).toLowerCase();
+    case "ALGO": return str(B32, 4, d, k, 20) + "…" + str(B32, 4, d, k, 30);
+    default: return "D" + str(B58, 3, d, k, 20) + "…" + str(B58, 4, d, k, 30);
+  }
+}
+function txAt(d, k) {
+  let r = rnd(d, k, 9) * WSUM, a = A[0]; for (const x of A) { if ((r -= x.w) <= 0) { a = x; break; } }
+  let j = k - 1; while (j >= 0 && !hasTx(d, j)) j--; // previous transfer in this day (or the day start)
+  const usd = gathered(d, (k + 1) * SLOT) - gathered(d, (j + 1) * SLOT);
+  const t = d * DAY + (k + 1) * SLOT;
+  return { d, k, a, usd, units: usd / (a.px * (0.995 + 0.01 * rnd(d, k, 11))), wallet: address(a, d, k), hash: str(HEX, 10, d, k, 40),
+    led: LEDGER0 + Math.floor((t - LEDGER_AT) / LEDGER_SECS) };
+}
+/* The pool as of the last transfer at or before t (seconds, UTC). */
+function poolAt(t) {
+  const d = Math.floor(t / DAY); let k = Math.min(SLOTS - 1, Math.floor((t - d * DAY) / SLOT) - 1);
+  while (k >= 0 && !hasTx(d, k)) k--;
+  const today = k >= 0 ? gathered(d, (k + 1) * SLOT) : 0;
+  return { d, today, total: BASE_USD + before(d) + today, s: t - d * DAY };
+}
+/* Each coin's share drifts slowly (same everywhere). */
+function shares(t) {
+  const raw = A.map((a, i) => a.w * (1 + 0.08 * Math.sin(t / (3600 * (3 + i)) + 2 * Math.PI * rnd(i, 0, 99))));
+  const s = raw.reduce((x, y) => x + y, 0); return raw.map((v) => v / s);
+}
+
+const usd = (n) => "$" + Math.round(n).toLocaleString("en-US");
+const big = (n) => n >= 1e12 ? `$${(n / 1e12).toFixed(3)}T` : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : usd(n);
+const units = (n) => n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : Math.round(n).toLocaleString("en-US");
+const rgba = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
+const nowSec = () => Date.now() / 1000;
+
+/* ---------- Rendering ---------- */
+const main = document.getElementById("main"), cv = document.getElementById("c"), ctx = cv.getContext("2d");
+let W = 0, H = 0;
+function resize() { const d = Math.min(devicePixelRatio || 1, 2); W = main.clientWidth; H = main.clientHeight; cv.width = Math.round(W * d); cv.height = Math.round(H * d); ctx.setTransform(d, 0, 0, d, 0, 0); }
+new ResizeObserver(resize).observe(main); resize();
+
+let lines = [], drops = [], rings = [], sparks = [], lastSlot = null;
+/* Pick up every transfer since the last frame (backfills the screen on load and after a hidden tab). */
+function sync(t) {
+  const d = Math.floor(t / DAY), k = Math.floor((t - d * DAY) / SLOT) - 1;
+  const cur = d * SLOTS + k;
+  if (lastSlot === null || cur - lastSlot > 600) lastSlot = cur - 600; // at most the last minute
+  const fresh = [];
+  for (let g = lastSlot + 1; g <= cur; g++) {
+    const gd = Math.floor(g / SLOTS), gk = g - gd * SLOTS;
+    if (gk === 0 && gd > ANCHOR_DAY) fresh.push({ sep: true, text: `══ DAY CLOSED (UTC) · ${big(dayTarget(gd - 1))} GATHERED ══` });
+    if (hasTx(gd, gk)) fresh.push(txAt(gd, gk));
+  }
+  lastSlot = cur;
+  const backfill = fresh.length > 40, at = performance.now();
+  for (const l of fresh) { l.at = backfill ? at - 1e6 : at; lines.unshift(l); if (!backfill && !l.sep) spawnDrop(l); }
+  lines = lines.slice(0, 80);
+}
+function layout() {
+  const stacked = W < 760, pad = stacked ? 10 : 18;
+  const term = stacked ? { x: pad, y: 6, w: W - pad * 2, h: Math.round(H * .56) - 10 } : { x: pad, y: 8, w: W * .56 - pad * 1.5, h: H - 16 };
+  const pool = stacked ? { x: pad, y: term.y + term.h + 10, w: W - pad * 2, h: H - term.h - 22 } : { x: W * .56 + pad * .5, y: H * .1, w: W * .44 - pad * 1.5, h: H * .9 - 8 };
+  return { stacked, term, pool };
+}
+function spawnDrop(l) { const { pool } = layout(); drops.push({ x: pool.x + 16 + Math.random() * (pool.w - 32), y: pool.y - (layout().stacked ? 0 : 60), vy: 40 + Math.random() * 80, col: l.a.col, s: Math.max(1.5, Math.min(7, Math.log10(l.usd) - 5)), label: l.usd > 2e9 ? l.a.c : "" }); }
+
+function drawTerminal(T, now, stacked) {
+  ctx.fillStyle = "rgba(5,11,31,.72)"; ctx.fillRect(T.x, T.y, T.w, T.h);
+  ctx.strokeStyle = "rgba(244,246,251,.12)"; ctx.strokeRect(T.x + .5, T.y + .5, T.w - 1, T.h - 1);
+  ctx.fillStyle = "#bf0a30"; ctx.fillRect(T.x, T.y, T.w, 3);
+  const fs = T.w < 420 ? 11 : T.w < 620 ? 11.5 : 12.5; ctx.font = `${fs}px Consolas, ui-monospace, monospace`;
+  const cw = ctx.measureText("0").width, cols = Math.floor((T.w - 24) / cw);
+  // Columns that fit: full (ledger, hash, wallet), medium (ledger, wallet), compact (coin, wallet).
+  const mode = cols >= 92 ? "full" : cols >= 64 ? "mid" : "compact";
+  ctx.save(); ctx.beginPath(); ctx.rect(T.x, T.y, T.w, T.h); ctx.clip();
+  ctx.fillStyle = "rgba(212,175,55,.85)";
+  ctx.fillText(mode === "compact" ? "$ liquidity-stream --pool GLOBAL" : "$ liquidity-stream --pool GLOBAL --assets XLM,XRP,XDC,HBAR,ADA,ALGO,XVG", T.x + 12, T.y + 24);
+  const lh = Math.round(fs * 1.55); let y = T.y + 24 + lh * 1.5;
+  for (let i = 0; i < lines.length && y < T.y + T.h - 6; i++, y += lh) {
+    const l = lines[i]; ctx.globalAlpha = Math.max(.15, 1 - i / ((T.h / lh) * .9));
+    if (l.sep) { ctx.fillStyle = "#d4af37"; ctx.fillText(mode === "compact" ? `══ DAY CLOSED · ${l.text.split("· ")[1]}` : l.text, T.x + 12, y); continue; }
+    const head = mode === "full" ? `${String(l.led).padStart(9)}  ${l.hash}  ${l.wallet.padEnd(15)} → POOL  `
+      : mode === "mid" ? `${String(l.led).padStart(9)}  ${l.wallet.padEnd(15)} → POOL  ` : `${l.a.c.padEnd(5)}${l.wallet.padEnd(15)} `;
+    const amount = `+${usd(l.usd)}`, tail = mode === "compact" ? "" : `  ${units(l.units)} ${l.a.c}`;
+    const shown = Math.floor((now - l.at) / 9);
+    ctx.fillStyle = i === 0 ? "#fff" : "rgba(244,246,251,.78)";
+    if (mode === "compact") { ctx.fillStyle = l.a.col; ctx.fillText(head.slice(0, Math.min(5, shown)), T.x + 12, y); ctx.fillStyle = "rgba(244,246,251,.78)"; ctx.fillText(head.slice(5, shown), T.x + 12 + cw * 5, y); }
+    else ctx.fillText(head.slice(0, shown), T.x + 12, y);
+    if (shown > head.length) {
+      const x1 = T.x + 12 + cw * head.length; ctx.fillStyle = "#46e58f"; ctx.fillText(amount.slice(0, shown - head.length), x1, y);
+      if (tail && shown > head.length + amount.length) { ctx.fillStyle = l.a.col; ctx.fillText(tail.slice(0, shown - head.length - amount.length), x1 + cw * amount.length, y); }
+    }
+  }
+  ctx.restore(); ctx.globalAlpha = 1;
+}
+function drawPool(P, now, dt, today, target) {
+  const bot = P.y + P.h, fillFrac = .14 + .76 * Math.min(1, today / target), surf = bot - P.h * fillFrac;
+  ctx.fillStyle = "rgba(5,11,31,.35)"; ctx.fillRect(P.x, P.y, P.w, P.h);
+  ctx.save(); ctx.beginPath(); ctx.moveTo(P.x, bot);
+  for (let x = 0; x <= P.w; x += 6) ctx.lineTo(P.x + x, surf + Math.sin(x * .025 + now * .0025) * 5 + Math.sin(x * .07 - now * .004) * 2.5);
+  ctx.lineTo(P.x + P.w, bot); ctx.closePath(); ctx.clip();
+  const n = 13, sh = (bot - surf + 10) / n;
+  for (let k = 0; k < n + 1; k++) {
+    ctx.fillStyle = k % 2 ? "rgba(244,246,251,.82)" : "rgba(191,10,48,.9)"; ctx.beginPath();
+    const y0 = surf - 10 + k * sh; ctx.moveTo(P.x, y0);
+    for (let x = 0; x <= P.w; x += 8) ctx.lineTo(P.x + x, y0 + Math.sin(x * .02 + now * .002 + k * .25) * 4);
+    ctx.lineTo(P.x + P.w, y0 + sh + 8); ctx.lineTo(P.x, y0 + sh + 8); ctx.fill();
+  }
+  const cw = Math.min(P.w * .42, 260), ch = Math.min((bot - surf) * .54, 200);
+  ctx.fillStyle = "rgba(11,31,77,.96)"; ctx.fillRect(P.x, surf - 10, cw, ch + 10);
+  ctx.fillStyle = "rgba(244,246,251,.92)"; ctx.font = "12px Segoe UI";
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 6; c++) { const sx = P.x + 14 + c * (cw - 28) / 5 + (r % 2 ? (cw - 28) / 10 : 0), sy = surf + 8 + r * (ch - 18) / 4.4; if (sx < P.x + cw - 8 && sy < surf - 10 + ch) ctx.fillText("★", sx - 5, sy + 4); }
+  ctx.restore();
+  ctx.strokeStyle = "rgba(244,246,251,.25)"; ctx.lineWidth = 2; ctx.strokeRect(P.x + .5, P.y + .5, P.w - 1, P.h - 1);
+  ctx.textAlign = "right"; ctx.fillStyle = "#fff"; ctx.font = `700 ${P.w < 360 ? 19 : 24}px Georgia, serif`; ctx.fillText(`+${big(today)}`, P.x + P.w - 12, P.y + 32);
+  ctx.fillStyle = "rgba(244,246,251,.6)"; ctx.font = "800 11px Segoe UI"; ctx.fillText("GATHERED TODAY (UTC)", P.x + P.w - 12, P.y + 50); ctx.textAlign = "left";
+  ctx.globalCompositeOperation = "lighter";
+  drops = drops.filter((d) => {
+    d.vy += 760 * dt; d.y += d.vy * dt;
+    ctx.strokeStyle = rgba(d.col, .5); ctx.lineWidth = d.s; ctx.beginPath(); ctx.moveTo(d.x, d.y - d.vy * .06); ctx.lineTo(d.x, d.y); ctx.stroke();
+    const g = ctx.createRadialGradient(d.x, d.y, 0, d.x, d.y, d.s * 3); g.addColorStop(0, rgba(d.col, 1)); g.addColorStop(1, rgba(d.col, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(d.x, d.y, d.s * 3, 0, 7); ctx.fill();
+    if (d.label) { ctx.fillStyle = d.col; ctx.font = "800 11px Segoe UI"; ctx.fillText(d.label, d.x + 8, d.y); }
+    if (d.y >= surf) { rings.push({ x: d.x, y: surf, r: 0, col: d.col }); for (let i = 0; i < 3; i++) sparks.push({ x: d.x, y: surf, vx: Math.random() * 140 - 70, vy: -50 - Math.random() * 100, col: d.col, l: 1 }); return false; }
+    return true;
+  });
+  rings = rings.filter((r) => { r.r += dt * 60; ctx.strokeStyle = rgba(r.col, 1 - r.r / 36); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(r.x, r.y, r.r, r.r * .28, 0, 0, 7); ctx.stroke(); return r.r < 36; });
+  sparks = sparks.filter((s) => { s.vy += 500 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.l -= dt * 1.6; ctx.fillStyle = rgba(s.col, Math.max(0, s.l)); ctx.fillRect(s.x, s.y, 2, 2); return s.l > 0; });
+  ctx.globalCompositeOperation = "source-over";
+}
+
+const chips = document.getElementById("assets");
+A.forEach((a) => { const c = document.createElement("div"); c.className = "chip"; c.innerHTML = `<i style="background:${a.col}"></i>${a.c} <small></small>`; chips.appendChild(c); a.el = c.querySelector("small"); });
+function hud(p) {
+  document.getElementById("total").innerHTML = `<b>$</b>${usd(p.total).slice(1)}`;
+  const sh = shares(p.d * DAY + p.s);
+  A.forEach((a, i) => { a.el.textContent = `${(sh[i] * 100).toFixed(1)}% · ${big(p.total * sh[i])}`; });
+  const left = DAY - p.s, hh = String(Math.floor(left / 3600)).padStart(2, "0"), mm = String(Math.floor(left % 3600 / 60)).padStart(2, "0");
+  document.getElementById("day").innerHTML = `Today <b>+${big(p.today)}</b> · pace <b>${big(dayTarget(p.d) / paceInt(p.d, DAY) * pace(p.d, p.s))}/s</b> · day closes in ${hh}:${mm} UTC`;
+}
+
+let prev = performance.now(), hudAt = 0;
+function frame(now) {
+  const dt = Math.min(.05, (now - prev) / 1000); prev = now;
+  const t = nowSec(); sync(t); const p = poolAt(t);
+  ctx.clearRect(0, 0, W, H);
+  const L = layout(); drawTerminal(L.term, now, L.stacked); drawPool(L.pool, now, dt, p.today, dayTarget(p.d));
+  if (now - hudAt > 100) { hud(p); hudAt = now; }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body></html>
